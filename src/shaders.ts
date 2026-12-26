@@ -1,0 +1,239 @@
+export const tissueVertex = `#version 300 es
+precision highp float;
+layout(location=0) in vec2 position;
+layout(location=1) in vec2 local;
+layout(location=2) in vec2 param;
+layout(location=3) in vec2 tangent;
+layout(location=4) in vec2 kindDepth;
+layout(location=5) in vec4 tint;
+uniform vec2 center, screen;
+uniform float layer, magnify, axis;
+out vec2 uv, xy, dir;
+out vec4 dye;
+flat out int kind;
+void main(){
+  float weight = max(0., 1. - abs(layer - kindDepth.y));
+  gl_Position = vec4((position - center) * magnify / screen * 2. + vec2(0., 1.-axis*2.), 0., 1.);
+  if(weight<.002) gl_Position = vec4(3.,3.,0.,1.);
+  uv = param;
+  dir = tangent;
+  xy = local;
+  dye = tint * vec4(1.,1.,1.,weight);
+  kind = int(kindDepth.x);
+}`
+
+export const tissueFragment = `#version 300 es
+precision highp float;
+uniform sampler2D grain;
+in vec2 uv, xy, dir;
+in vec4 dye;
+flat in int kind;
+out vec4 color;
+float sq(float x){return x*x;}
+void main() {
+  bool tube = kind <= 2 || kind == 9;
+  // A second, submicron texture band only resolves in the close field.
+  float detail = 1.-smoothstep(.088,.52,length(fwidth(xy)));
+  vec4 nano = vec4(.5);
+  if(detail>.005 && kind!=7 && kind!=5) nano = texture(grain,xy/22.67);
+  float granularity = detail * (.40*(nano.r-.5) + .87*(nano.b-.5) + .24*(nano.a-.5));
+  float r2 = tube ? uv.y * uv.y : dot(uv,uv);
+  if(kind==3 || kind==4 || kind==6)
+    r2 *= 1. + detail * (.024+.028*sin(uv.x*15.+uv.y*7.)+.029*(nano.r-.5));
+  float aa = max(.0005,fwidth(r2));
+  float coverage = 1.-smoothstep(1.-min(.9,aa*.75),1.,r2);
+  if(r2>=1.) discard;
+  vec3 base = dye.rgb;
+  float opacity = dye.a * coverage;
+  float h = sqrt(1. - r2);
+  if(kind==2) {
+    color = vec4(base * (1.12-.51*r2+.27*granularity),opacity*h);
+    return;
+  }
+  if(kind==7) {
+    color = vec4(base,opacity*sq(1.-sqrt(r2)));
+    return;
+  }
+  if(kind==5) {
+    float bokeh = .32 + .24*h + .44*exp(-70.*sq(r2-.72));
+    color = vec4(base, opacity * bokeh * smoothstep(0.,.52,1.-r2));
+    return;
+  }
+  if(kind==8) {
+    color = vec4(base * (.65+.42*h),opacity);
+    return;
+  }
+  vec3 N = normalize(vec3(uv, h));
+  N.xy = mat2(dir.x,dir.y,-dir.y,dir.x) * N.xy;
+  vec3 key = vec3(-.52,.68,.52);
+  float phase = dot(N,key);
+  float rim = pow(1.-h,.62);
+  float edge = pow(1.-abs(h-.265),11.);
+  vec3 icy = vec3(.80,.98,1.);
+  vec3 warm = vec3(1.,.89,.57);
+  vec3 glint = mix(icy,warm,clamp(.47+N.y*.62-N.x*.24,0.,1.));
+  float highlight = pow(max(0.,dot(N,vec3(-.437,.566,.699))),28.);
+  if(kind==3 || kind==4) {
+    float vac = kind==4 ? 1. : 0.;
+    vec3 c = base*(.36+.34*h+.32*phase)+glint*(.47*edge+.59*highlight+.18*rim);
+    c *= 1.+granularity*.53;
+    c += glint * .11*detail * pow(.5+.5*cos((1.-h)*36.),8.)*rim;
+    color = vec4(c,opacity * mix(.87+.13*rim, .036+.62*rim+.46*edge+.25*highlight, vac));
+    return;
+  }
+  // Surface texture is attached to the moving tissue, never to the viewport.
+  vec2 st = xy / 102.4;
+  vec4 fine = texture(grain,st);
+  vec4 middle = texture(grain,st * .337);
+  vec4 low = texture(grain,st * .080);
+  float mottling = .21*fine.r+.41*middle.r+.38*low.r-.5;
+  float dust = fine.g*.53 + middle.g*.37 + low.g*.10;
+  float relief = (fine.b-.5)*.58 + (middle.b-.5)*.55 + (low.b-.5)*.27 + granularity*.53;
+  if(kind==6) {
+    float chlor = smoothstep(.16,.94,middle.r+.22*low.r+relief*.55);
+    vec3 plastid = mix(base*.31,base*.97,chlor);
+    plastid += vec3(.12,.073,.009) * (low.g+.5*middle.g);
+    color = vec4(plastid*(.69+.19*phase+relief*.73+.17*dust)+glint*(.28*edge+.38*highlight+.17*rim), opacity);
+    return;
+  }
+  // Differential phase contrast: a dark inner band, a light membrane, then its outer contour.
+  float dip = exp(-420.*sq(h-.385));
+  float line = exp(-810.*sq(h-.185));
+  float side = .5+.5*dot(N.xy,vec2(-.71,.71));
+  float bands = line*(.74+.42*side) + .31*edge + .48*pow(r2,12.);
+  float glossy = highlight*.19 + max(0.,phase)*(.066 + .28*rim);
+  float spec = bands + glossy;
+  float shell = kind==9 ? 1. : 0.;
+  float body = kind==1 ? 1. : 0.;
+  float cyt = kind==10 ? 1. : 0.;
+  float textureWeight = .67 + .15*body + .28*shell + .07*cyt;
+  float soft = .27+.21*phase + .063*h + (mottling*.62 + relief*.81 + dust*.35) * textureWeight + .105*body;
+  vec3 film = mix(vec3(.68,.93,1.),vec3(1.,.80,.49),smoothstep(-.18,.9,N.y-.48*N.x));
+  vec3 c = base * soft + film * spec * (1.-.44*body);
+  c += glint * (dust*.13 + .09*rim)*textureWeight;
+  c *= 1.-dip*.64;
+  float density = .064 + .28*rim + .86*bands + .39*dip + glossy*.37;
+  density += (dust*.17 + abs(relief)*.23)*textureWeight + .09*shell + .052*cyt;
+  color = vec4(c,opacity * clamp(mix(density, .92, body),0.,1.));
+}`
+
+export const quadVertex = `#version 300 es
+out vec2 vUv;
+void main(){
+  vUv = vec2((gl_VertexID<<1)&2, gl_VertexID&2);
+  gl_Position = vec4(vUv*2.-1.,0.,1.);
+}`
+
+export const opticsFragment = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 color;
+uniform sampler2D leaf, grain, sharp, soft, farLayer;
+uniform vec2 center, screen;
+uniform float axis, magnify, zoom, time, focus, light, radius;
+uniform vec4 waves[6];
+uniform float strength[6];
+uniform int count;
+float sq(float x){return x*x;}
+vec4 blur5(sampler2D tex, vec2 u, float amt) {
+  vec2 b = amt / vec2(textureSize(tex,0));
+  return texture(tex,u)*.32 + .17*(texture(tex,u+b)+texture(tex,u-b)+texture(tex,u+vec2(b.x,-b.y))+texture(tex,u+vec2(-b.x,b.y)));
+}
+float noise(vec2 p) {return texture(grain,p/512.).r;}
+void main() {
+  vec2 screenPoint = vUv - vec2(.5,1.-axis);
+  vec2 world = screenPoint * screen / magnify + center;
+  vec2 bead = world / radius;
+  float dist = length(bead * vec2(1.,1.034));
+  float inside = smoothstep(1.17,4.8,zoom);
+  float glass = 1. - smoothstep(.89,1.,dist);
+  float fade = mix(glass,1.,inside);
+  float energy = 0.;
+  vec2 bend = vec2(0.);
+  for (int i=0;i<6;i++) {
+    if (i>=count) break;
+    vec2 p = (world - waves[i].xy) / waves[i].z;
+    float r = length(p), age = waves[i].w;
+    float d = r - age*1.82;
+    float q = strength[i]*cos(23.*d)*exp(-5.*d*d-2.4*age);
+    energy += q;
+    bend += p / (.11+r) * q * waves[i].z;
+  }
+  // Overlapping wavelets displace light without drawing opaque rings on the tissue.
+  float crest = energy * inversesqrt(1.+energy*energy);
+  bend /= 1.+.22*float(count);
+  vec2 optical = bead + bend * (.042/radius) * glass;
+  vec3 base = vec3(.0);
+  if(inside<.999) {
+    vec2 tc = (vec2(834.,426.) + optical * vec2(186.2,-186.2)) / vec2(1672.,941.);
+    float defocus = abs(focus) * .000066 + .0061*smoothstep(1.16,3.3,zoom);
+    vec2 delta = vec2(defocus*.6,defocus);
+    vec3 photo = texture(leaf, tc).rgb;
+    if(defocus>.00025) {
+      float lod = max(0.,log2(defocus*750.));
+      vec3 broad = (textureLod(leaf,tc+delta,lod).rgb+textureLod(leaf,tc-delta,lod).rgb+
+        textureLod(leaf,tc+vec2(-delta.x,delta.y),lod).rgb+textureLod(leaf,tc+vec2(delta.x,-delta.y),lod).rgb)*.25;
+      photo = mix(photo,broad,smoothstep(.0,.0018,defocus));
+    }
+    float falloff = 1.-.84*smoothstep(.36,.59,abs(tc.y-.5));
+    vec2 gleam = optical+vec2(.435,.85);
+    float sun = .68+.26*sin(time*1.38)+.08*cos(time*3.15);
+    float glint = exp(-dot(gleam,gleam)*70.)*.22 + exp(-dot(gleam,gleam)*730.)*.29;
+    float corona = exp(-sq((dist-.984)*66.)) * .043 * (1.+sin(time*1.71+bead.y*6.));
+    base = (photo * vec3(.985,1.018,1.037) + vec3(1.,.95,.73)*(glint*sun+corona)) * falloff;
+    base *= 1.+.13*crest*glass;
+    base += .077*max(crest,0.)*glass;
+  }
+  vec3 cells = vec3(0.);
+  if(zoom>1.005 || glass>.0) {
+    vec2 uv = vUv + bend * .009 * magnify / screen;
+    float z = smoothstep(1.14,3.74,zoom);
+    vec4 f = texture(sharp,uv);
+    // Gradients of the focused optical density bend rays from deeper layers.
+    vec2 slope = vec2(dFdx(f.a),dFdy(f.a));
+    vec2 refractUV = uv - clamp(slope*10.,vec2(-4.),vec2(4.))/screen;
+    vec4 b = blur5(farLayer,refractUV,.89);
+    vec4 m = blur5(soft,refractUV,.81);
+    vec3 scatter = vec3(0.);
+    if(inside>.0){
+      vec2 dispersion = vec2(.43,-.27)*inside/screen;
+      f.r = mix(f.r,texture(sharp,uv-dispersion).r,.58);
+      f.b = mix(f.b,texture(sharp,uv+dispersion).b,.58);
+      scatter = max(vec3(0.),blur5(sharp,uv,3.2).rgb-f.rgb)*.118;
+    }
+    if(inside>.0) {
+      // Dark-field condenser lighting. Three depth scales remain registered to the slide.
+      vec2 st = world + vec2(672.,346.);
+      float co = noise(st*.0021+time*.013);
+      float mid = noise(st*.0056+vec2(19.,time*.028));
+      float blots = noise(st*.013+vec2(0.,12.));
+      float vol = co*.52 + mid*.33 + blots*.15;
+      float rays = noise(vec2(st.x*.016+st.y*.009,st.y*.0008)+19.);
+      float pool = .76-.64*dot(screenPoint,screenPoint)+screenPoint.y*.24-screenPoint.x*.13;
+      vec3 water = mix(vec3(.003,.025,.042),vec3(.022,.205,.232),vol*pool);
+      water += vec3(.007,.037,.034)*rays*pool;
+      water += vec3(.022,.046,.013)*mid*mid*pool;
+      // In a lateral scan the meniscus is the physical boundary of the slide.
+      float rimDistance = (1.-length(bead))*radius;
+      float meniscus = exp(-sq((rimDistance-26.)/23.))*.51 + exp(-sq(rimDistance/115.))*.23;
+      water += meniscus * vec3(.16,.62,.52) * (.46+.54*mid);
+      water *= .36 + .64*smoothstep(-115.,8.,rimDistance);
+      base = mix(base,water,inside);
+    }
+    vec4 field = m+b*(1.-m.a);
+    field = f+field*(1.-f.a);
+    vec3 halo = (f.rgb * .032 + m.rgb*.14 + b.rgb*.15);
+    vec3 lit = field.rgb * (.94 + light*.04) + halo + scatter;
+    vec3 through = base*(1.-field.a)+lit;
+    float visible = fade*(.032+.968*z);
+    cells = mix(base,through,visible);
+    cells *= 1.+crest*.12*inside;
+    cells += max(crest,0.) * vec3(.014,.039,.042) * inside;
+  } else cells=base;
+  vec2 q = (vUv-.5)*2.;
+  float vignette = 1.-.31*smoothstep(.33,1.61,dot(q,q));
+  float grainy = texture(grain,gl_FragCoord.xy/512.).a-.5;
+  vec3 c = cells * vignette * light;
+  c = c / (1.+max(c-1.,vec3(0.))*.45);
+  color = vec4(c + grainy*(.012+.013*inside),1.);
+}`
