@@ -39,7 +39,11 @@ void main() {
   float granularity = detail * (.40*(nano.r-.5) + .87*(nano.b-.5) + .24*(nano.a-.5));
   float r2 = tube ? uv.y * uv.y : dot(uv,uv);
   if(kind==3 || kind==4 || kind==6)
-    r2 *= 1. + detail * (.024+.028*sin(uv.x*15.+uv.y*7.)+.029*(nano.r-.5));
+    r2 *= 1. + detail * (.029+.025*sin(uv.x*15.+uv.y*7.)+.024*(nano.r-.5));
+  if(tube && kind!=2) {
+    float undulation=texture(grain,xy/164.).b-.5;
+    r2 *= 1. + detail * (.004+.005*undulation+.005*(nano.b-.5));
+  }
   float aa = max(.0005,fwidth(r2));
   float coverage = 1.-smoothstep(1.-min(.9,aa*.75),1.,r2);
   if(r2>=1.) discard;
@@ -60,7 +64,7 @@ void main() {
     return;
   }
   if(kind==8) {
-    color = vec4(base * (.65+.42*h),opacity);
+    color = vec4(base * (.61+.47*h+granularity*.3),opacity*(1.-.53*smoothstep(.7,1.,r2)));
     return;
   }
   vec3 N = normalize(vec3(uv, h));
@@ -76,7 +80,8 @@ void main() {
   if(kind==3 || kind==4) {
     float vac = kind==4 ? 1. : 0.;
     vec3 c = base*(.36+.34*h+.32*phase)+glint*(.47*edge+.59*highlight+.18*rim);
-    c *= 1.+granularity*.53;
+    c *= 1.+granularity*.51;
+    c -= glint * (.12+.08*vac)*exp(-180.*sq(h-.405));
     c += glint * .11*detail * pow(.5+.5*cos((1.-h)*36.),8.)*rim;
     color = vec4(c,opacity * mix(.87+.13*rim, .036+.62*rim+.46*edge+.25*highlight, vac));
     return;
@@ -84,8 +89,8 @@ void main() {
   // Surface texture is attached to the moving tissue, never to the viewport.
   vec2 st = xy / 102.4;
   vec4 fine = texture(grain,st);
-  vec4 middle = texture(grain,st * .337);
-  vec4 low = texture(grain,st * .080);
+  vec4 middle = texture(grain,mat2(.315,.12,-.12,.315)*st);
+  vec4 low = texture(grain,mat2(.058,-.057,.057,.058)*st);
   float mottling = .21*fine.r+.41*middle.r+.38*low.r-.5;
   float dust = fine.g*.53 + middle.g*.37 + low.g*.10;
   float relief = (fine.b-.5)*.58 + (middle.b-.5)*.55 + (low.b-.5)*.27 + granularity*.53;
@@ -100,19 +105,23 @@ void main() {
   float dip = exp(-420.*sq(h-.385));
   float line = exp(-810.*sq(h-.185));
   float side = .5+.5*dot(N.xy,vec2(-.71,.71));
-  float bands = line*(.74+.42*side) + .31*edge + .48*pow(r2,12.);
-  float glossy = highlight*.19 + max(0.,phase)*(.066 + .28*rim);
+  float bands = line*(.59+.51*side) + .26*edge + .39*pow(r2,12.);
+  float glossy = highlight*.16 + max(0.,phase)*(.063 + .25*rim);
   float spec = bands + glossy;
   float shell = kind==9 ? 1. : 0.;
   float body = kind==1 ? 1. : 0.;
   float cyt = kind==10 ? 1. : 0.;
   float textureWeight = .67 + .15*body + .28*shell + .07*cyt;
-  float soft = .27+.21*phase + .063*h + (mottling*.62 + relief*.81 + dust*.35) * textureWeight + .105*body;
+  float soft = .24+.23*phase + .073*h + (mottling*.55 + relief*.77 + dust*.35) * textureWeight + .116*body;
   vec3 film = mix(vec3(.68,.93,1.),vec3(1.,.80,.49),smoothstep(-.18,.9,N.y-.48*N.x));
-  vec3 c = base * soft + film * spec * (1.-.44*body);
+  vec3 c = base * soft + film * spec * (1.-.44*body-.15*shell);
+  // The two sides of a transparent membrane respond differently to oblique light.
+  float shear = (side-.5)*detail;
+  c += vec3(.21,.24,.18)*shear*(rim+.5*edge);
+  c += film * .12*detail * exp(-245.*sq(h-.48))*(.45+side);
   c += glint * (dust*.13 + .09*rim)*textureWeight;
-  c *= 1.-dip*.64;
-  float density = .064 + .28*rim + .86*bands + .39*dip + glossy*.37;
+  c *= 1.-dip*.71;
+  float density = .056 + .25*rim + .89*bands + .46*dip + glossy*.37;
   density += (dust*.17 + abs(relief)*.23)*textureWeight + .09*shell + .052*cyt;
   color = vec4(c,opacity * clamp(mix(density, .92, body),0.,1.));
 }`
@@ -135,9 +144,11 @@ uniform vec4 waves[6];
 uniform float strength[6];
 uniform int count;
 float sq(float x){return x*x;}
-vec4 blur5(sampler2D tex, vec2 u, float amt) {
+vec4 aperture(sampler2D tex, vec2 u, float amt) {
   vec2 b = amt / vec2(textureSize(tex,0));
-  return texture(tex,u)*.32 + .17*(texture(tex,u+b)+texture(tex,u-b)+texture(tex,u+vec2(b.x,-b.y))+texture(tex,u+vec2(-b.x,b.y)));
+  vec2 x=b*vec2(.966,.259), y=b*vec2(.259,.966), z=b*vec2(-.707,.707);
+  return texture(tex,u)*.22 + .13*(texture(tex,u+x)+texture(tex,u-x)+texture(tex,u+y)+
+    texture(tex,u-y)+texture(tex,u+z)+texture(tex,u-z));
 }
 float noise(vec2 p) {return texture(grain,p/512.).r;}
 void main() {
@@ -192,14 +203,14 @@ void main() {
     // Gradients of the focused optical density bend rays from deeper layers.
     vec2 slope = vec2(dFdx(f.a),dFdy(f.a));
     vec2 refractUV = uv - clamp(slope*10.,vec2(-4.),vec2(4.))/screen;
-    vec4 b = blur5(farLayer,refractUV,.89);
-    vec4 m = blur5(soft,refractUV,.81);
+    vec4 b = aperture(farLayer,refractUV,1.16);
+    vec4 m = aperture(soft,refractUV,1.02);
     vec3 scatter = vec3(0.);
     if(inside>.0){
       vec2 dispersion = vec2(.43,-.27)*inside/screen;
       f.r = mix(f.r,texture(sharp,uv-dispersion).r,.58);
       f.b = mix(f.b,texture(sharp,uv+dispersion).b,.58);
-      scatter = max(vec3(0.),blur5(sharp,uv,3.2).rgb-f.rgb)*.118;
+      scatter = max(vec3(0.),aperture(sharp,uv,3.77).rgb-f.rgb)*.125;
     }
     if(inside>.0) {
       // Dark-field condenser lighting. Three depth scales remain registered to the slide.

@@ -1,6 +1,6 @@
 import './style.css'
 import {createElement, createIcons, BookOpen, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
-  ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, ZoomIn, ScanEye, Focus, X} from 'lucide'
+  ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, ZoomIn, ScanEye, Focus, StepForward, X} from 'lucide'
 import {createWorld, clamp, lengths, pose, RADIUS, step, STEP, stir, type Animal, type Species} from './sim.ts'
 import {Camera, fieldScale, MAX_ZOOM, toWorld} from './camera.ts'
 import {microscope} from './optics.ts'
@@ -18,7 +18,7 @@ const tooltip = $('#hoverName')
 const subjects = Array.from(document.querySelectorAll<HTMLButtonElement>('#subjects button'))
 const params = new URLSearchParams(location.search)
 const world = createWorld(Number(params.get('seed') || 26) || 26)
-const field = new Field(world.seed)
+const field = new Field(world)
 const camera = new Camera(), v = camera.view
 const labels = {
   volvox:['团藻','Volvox'], paramecium:['草履虫','Paramecium'], rotifer:['轮虫','Rotifera'],
@@ -96,15 +96,16 @@ function status(a:Animal) {
   }
 }
 
-function travel(to:'pond'|'home'|Animal) {
+function travel(to:'pond'|'home'|Animal,feeding=false) {
   closePanel()
-  camera.travel(to,reducedMotion.matches)
+  camera.travel(to,reducedMotion.matches,feeding)
   tooltip.hidden=true
   if(to==='home') setMode(false)
   dirty=true
 }
 
 function choose(key:string) {
+  if(key==='feeding') return travel(world.animals[0],true)
   const a=world.animals.find(o=>o.species===key)
   if(a) travel(a)
   else travel(key==='pond'?'pond':'home')
@@ -135,13 +136,15 @@ function updateUI() {
     for(const b of subjects) b.setAttribute('aria-pressed',String(b.dataset.key===key))
     lastSelected=key
   }
-  detail.hidden=!follow || !!camera.flight
+  detail.hidden=!follow || !!camera.flight && !camera.flight.same
   if(follow && !detail.hidden) {
     const [name,latin]=labels[follow.species]
     updateText($('#detail h2'),name)
     updateText($('#detail em'),latin)
     updateText($('.activity output'),status(follow))
-    $('#feed').hidden=follow.id!==world.animals[0].id
+    $('#feeding').hidden=follow.id!==world.animals[0].id
+    const closeup=button('closeup')
+    if(closeup.ariaPressed!==String(camera.feeding)) closeup.ariaPressed=String(camera.feeding)
     button('feed').disabled=paused || world.tick-lastMeal<3*60
   }
 }
@@ -156,10 +159,21 @@ function togglePlay() {
   last=0
   dirty=true
 }
+function advance() {
+  step(world)
+  field.advect(world)
+}
+function nextFrame() {
+  if(!paused || help.open || v.zoom<1.74) return
+  advance()
+  if(camera.feeding && !camera.flight) camera.update(STEP,alpha)
+  dirty=true
+}
 function setMode(pan:boolean) {
   panMode=pan
   const moving=pan || paused
-  button('stir').disabled=paused
+  button('stir').hidden=paused
+  button('advance').hidden=!paused
   button('stir').setAttribute('aria-pressed',String(!moving))
   button('move').setAttribute('aria-pressed',String(moving))
   canvas.style.cursor=moving?'grab':'default'
@@ -223,7 +237,7 @@ function clickField(x:number,y:number) {
 function zoomBy(factor:number, x?:number,y?:number) {
   const anchor = x!==undefined && y!==undefined ? toWorld(v,x,y) : null
   const centered = anchor && v.zoom<1.74 && Math.hypot(anchor.x,anchor.y)>RADIUS*.89
-  camera.zoomTo((camera.flight?v.zoom:camera.target.zoom)*factor,centered?undefined:x,centered?undefined:y)
+  camera.zoomTo((camera.flight || camera.feeding?v.zoom:camera.target.zoom)*factor,centered?undefined:x,centered?undefined:y)
   dirty=true
   tooltip.hidden=true
 }
@@ -309,7 +323,7 @@ function pointerInput() {
 }
 
 function controls() {
-  createIcons({icons:{BookOpen,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,ZoomIn,ScanEye,Focus,X}})
+  createIcons({icons:{BookOpen,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,ZoomIn,ScanEye,Focus,StepForward,X}})
   for(let i=0;i<=35;i++){
     const tick=document.createElement('i')
     tick.style.bottom=i/35*100+'%'
@@ -325,12 +339,14 @@ function controls() {
   }
   button('dive').onclick=()=>travel('pond')
   button('play').onclick=togglePlay
+  button('advance').onclick=nextFrame
   button('stir').onclick=()=>setMode(false)
   button('move').onclick=()=>setMode(true)
   button('light').onclick=()=>showPanel('light')
   button('focus').onclick=()=>showPanel('focus')
   button('reset').onclick=()=>{slider.value=adjustMode==='light'?'100':'0';adjust()}
   slider.oninput=adjust
+  button('closeup').onclick=()=>travel(world.animals[0],!camera.feeding)
   button('feed').onclick=()=>{
     if(!paused) {
       lastMeal=world.tick
@@ -374,6 +390,7 @@ function controls() {
       if(!e.repeat) togglePlay()
     }
     if(e.target instanceof HTMLInputElement) return
+    if(e.key==='ArrowRight' && paused) {e.preventDefault();nextFrame()}
     if(e.key==='=' || e.key==='+') zoomBy(1.4)
     if(e.key==='-') zoomBy(1/1.4)
     if(e.key==='Home') travel('home')
@@ -391,17 +408,16 @@ function frame(now:number) {
   if(!freeze) {
     fraction+=dt
     while(fraction>=STEP) {
-      step(world)
-      field.advect(world)
+      advance()
       fraction-=STEP
     }
     alpha=fraction/STEP
   }
   const t=camera.target
-  const moving=camera.flight || Math.abs(v.x-t.x)+Math.abs(v.y-t.y)+Math.abs(v.zoom-t.zoom)>.0002 ||
+  const moving=camera.flight || (!camera.feeding && Math.abs(v.x-t.x)+Math.abs(v.y-t.y)+Math.abs(v.zoom-t.zoom)>.0002) ||
     Math.abs(v.focus-camera.focusOffset-(camera.follow?pose(camera.follow,alpha).z:0))>.0002
   if(!freeze || moving || dirty) {
-    camera.update(dt,alpha)
+    camera.update(dt,alpha,freeze)
     const time=Math.max(0,world.tick-1+alpha)*STEP
     field.render(display.mesh,world,v,time,alpha,camera.follow?.id||0)
     display.render(v,world,time)

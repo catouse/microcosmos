@@ -27,6 +27,7 @@
 
     <div id="modes" class="glass" role="group" aria-label="拖动模式" hidden>
       <button id="stir" aria-pressed="true" title="拖动制造水流"><i data-lucide="waves"></i>水流</button>
+      <button id="advance" hidden title="前进一帧（→）" aria-keyshortcuts="ArrowRight"><i data-lucide="step-forward"></i>下一帧</button>
       <button id="move" aria-pressed="false" title="拖动平移视野"><i data-lucide="hand"></i>平移</button>
     </div>
 
@@ -45,7 +46,10 @@
     <section id="detail" hidden>
       <div class="heading"><h2></h2><em></em><button aria-label="退出跟拍" title="退出跟拍" id="leave"><i data-lucide="x"></i></button></div>
       <div class="activity"><span></span><output></output></div>
-      <button id="feed" class="glass" hidden><i data-lucide="circle-dot"></i>投放绿藻</button>
+      <div id="feeding" hidden>
+        <button id="closeup" class="glass" aria-pressed="false"><i data-lucide="scan-eye"></i>取食特写</button>
+        <button id="feed" class="glass"><i data-lucide="circle-dot"></i>投放绿藻</button>
+      </div>
     </section>
 
     <div class="scale"><output id="distance">1 mm</output><div id="scaleBar"></div></div>
@@ -73,9 +77,9 @@
     <div class="heading"><h2 id="helpTitle">观察指南</h2><button id="close" class="circle" aria-label="关闭"><i data-lucide="x"></i></button></div>
     <div class="instructions">
       <div><i data-lucide="zoom-in"></i><div><strong>靠近水珠</strong><p>点击水滴进入。滚轮、双指捏合或右侧刻度可连续缩放。点底部「水滴」回到全景。</p></div></div>
-      <div><i data-lucide="scan-eye"></i><div><strong>跟拍生物</strong><p>点选视野里的生物或底部缩略图。选择「轮虫」，看绿色藻细胞被卷入口部，穿过咀嚼器进入消化道。</p></div></div>
+      <div><i data-lucide="scan-eye"></i><div><strong>跟拍生物</strong><p>点选生物或底部缩略图。选择「轮虫」后开启「取食特写」，跟着一颗绿藻从轮冠进入胃部。手动缩放可接管镜头。</p></div></div>
       <div><i data-lucide="waves"></i><div><strong>扰动水流</strong><p>在藻细胞到达口部前快速划过，观察轮虫缩回。切换到「平移」或按住 Shift 拖动可移动视野。</p></div></div>
-      <div><i data-lucide="focus"></i><div><strong>检查细节</strong><p>按空格暂停或继续。暂停时仍可缩放、平移和调焦。按 Esc 退出跟拍。</p></div></div>
+      <div><i data-lucide="focus"></i><div><strong>检查细节</strong><p>空格暂停或继续。暂停后点「下一帧」或按 → 逐帧观察，仍可缩放、平移和调焦。Esc 退出跟拍。</p></div></div>
     </div>
   </dialog>
   <script type="module" src="/src/main.ts"></script>

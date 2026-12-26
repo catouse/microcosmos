@@ -1,27 +1,53 @@
 import { Mesh, DUST, BLOOM, VACUOLE, CHLOROPLAST, SHELL, type Knot } from './mesh.ts'
 import { type Animal, type World, type Position, type Pose, current, random, interpolate, pose,
-  clamp, smooth, TAU, STEP, mouth, lengths, point, strandY } from './sim.ts'
+  clamp, smooth, TAU, STEP, mouth, mealAge, lengths, point, strandY } from './sim.ts'
 import { type View } from './optics.ts'
-import { volvox, paramecium, alga, pearl, mint } from './plankton.ts'
+import { volvox, paramecium, alga, algaAngle, pearl, mint } from './plankton.ts'
 import { rotifer } from './rotifer.ts'
 import { daphnia, tardigrade } from './animals.ts'
 
 const {cos, sin} = Math
 export const speciesDraw = {volvox,paramecium,rotifer,daphnia,tardigrade}
-type Mote = Position & { r:number, phase:number, tone:number, kind:number, vx:number, vy:number }
+type Mote = Position & { r:number, phase:number, tone:number, kind:number, vx:number, vy:number, source?:Animal }
 const tints = [0x9de7db,0xffdf96,0xa2f5ff,0xc8ed8a,0xe4fff6,0x98c0a8]
 
-function diatom(g: Mesh, r: number) {
-  g.ellipse(0,0,r*2.3,r,0,0xdb9e3c,.64,CHLOROPLAST)
-  g.ellipse(0,0,r*2.51,r*1.12,0,0xffdc91,.89,VACUOLE)
-  if (g.px * r > 2.5) {
-    for (let i=-10;i<=10;i++){
-      const f=i/11,y=r*Math.sqrt(1-f*f)
-      g.hair(f*r*2.34,-y,f*r*2.59,0,f*r*2.34,y,r*.042,0xffefbe,.89,.8,3)
+function diatom(g: Mesh, r: number, phase:number) {
+  const size=g.px*r
+  const ribs=smooth(1.9,5.8,size), pores=smooth(9,21,size)
+  if(phase<1.7) {
+    // Radial silica valves. Rows of pores resolve only in the near field.
+    const a=r*1.58,b=a*(.73+.22*cos(phase*4))
+    g.ellipse(0,0,a,b,0,0xd7912d,.68,CHLOROPLAST)
+    g.ellipse(0,0,a*1.06,b*1.06,0,0xffedba,.95,VACUOLE)
+    g.ellipse(0,0,a*.76,b*.76,0,0xffe58e,.78,VACUOLE)
+    if(!ribs) return
+    for(let j=0;j<28;j++) {
+      const phi=j*TAU/28,x=a*cos(phi),y=b*sin(phi)
+      g.hair(x*.29,y*.29,x*.6-y*.076,y*.6+x*.076,x*.96,y*.96,r*.043,0xffedaf,.84*ribs,.64,4)
+      g.ellipse(x*.83,y*.83,r*.107,r*.082,phi,0x693308,.9*ribs)
+      if(pores) for(let i=3;i<=6;i++) g.dot(x*i*.116,y*i*.116,r*.048,0xfff6dd,.91*pores)
     }
-    g.hair(-r*2.23,0,0,r*.25,r*2.23,0,r*.087,0x593b1c,.79,.7)
-    g.dot(0,0,r*.4,0xfff6c0,.92,VACUOLE)
+    g.ellipse(0,0,a*.31,b*.31,0,0xfff7d4,.87,VACUOLE)
+    return
   }
+  const a=r*(2.49+.53*sin(phase*4.5))
+  const b=r*(.82+.19*cos(phase*6))
+  g.ellipse(0,0,a,b,0,0xd78f29,.65,CHLOROPLAST)
+  for(const sign of [-1,1]) {
+    g.ellipse(0,b*.42*sign,a*.76,b*.32,.022*sign,0xa27526,.84,CHLOROPLAST)
+    g.ellipse(a*.58*sign,0,b*.24,b*.29,.3,0xffe69e,.92)
+  }
+  g.ellipse(0,0,a*1.06,b*1.13,0,0xffeab3,.94,VACUOLE)
+  if(!ribs) return
+  for(let i=-10;i<=10;i++){
+    const f=i/11,y=b*Math.sqrt(1-f*f)
+    g.hair(f*a,-y,f*a*1.12,0,f*a,y,r*.042,0xffefbe,.9*ribs,.8,3)
+    if(pores) for(let j=-3;j<=3;j++) {
+      if(j) g.dot(f*a*1.02,y*j*.256,r*.055,0x7d501e,.89*pores)
+    }
+  }
+  g.hair(-a*.92,0,0,b*.19,a*.92,0,r*.084,0x593b1c,.86*ribs,.72)
+  g.ellipse(0,0,b*.47,b*.32,.02,0xfff6c0,.95*ribs,VACUOLE)
 }
 
 function strand(g: Mesh, t: number, n: number, seed: number) {
@@ -36,10 +62,19 @@ function strand(g: Mesh, t: number, n: number, seed: number) {
     if(g.px*r > 3) {
       for(let j=0;j<12;j++) {
         const q=x-2.1-j*3.2
-        const phi=j*.56+i*6.72+seed
+        const phi=j*(.56+.05*cos(i*2))+i*6.72+seed
         const b=f(q)+r*.61*cos(phi)
-        g.ellipse(q,b,2.35,1.65,.91*sin(phi),0xbdda42,.58+.28*sin(phi),CHLOROPLAST)
-        if(j%3===1) g.dot(q,b,1.8,mint,.73,VACUOLE)
+        const tilt=.94*sin(phi)
+        g.ellipse(q,b,3.25,1.59,tilt,0xc4df3d,.6+.23*sin(phi),CHLOROPLAST)
+        if(j%3===1) {
+          g.ellipse(q,b,1.31,1.15,tilt,0xa5bc32,.89)
+          g.dot(q,b,1.81,mint,.84,VACUOLE)
+        }
+        if(j<11 && g.px*r>8) {
+          const v=phi+.56+.05*cos(i*2)
+          g.hair(q,b,q-1.6,b-1.7*sin(phi),q-3.2,f(q-3.2)+r*.61*cos(v),.86,
+            0xa6c236,(.54+.23*sin(phi))*smooth(8,22,g.px*r),.83,4)
+        }
       }
       g.hair(x-1,y+r*.8,x+2,y,x-1,y-r*.8,.65,pearl,.78,.7)
     }
@@ -48,8 +83,10 @@ function strand(g: Mesh, t: number, n: number, seed: number) {
 
 export class Field {
   motes: Mote[] = []
-  constructor(seed: number) {
-    const rand=random(seed*317)
+  private drift:()=>number
+  constructor(w: World) {
+    const rand=random(w.seed*317)
+    this.drift=random(w.seed*4781)
     for (let i=0;i<4650;i++){
       const a=rand()*TAU,r=Math.sqrt(rand())*(i<276?301:i<1370?845:2068)
       const kind = i%29===0?1:i%31===0?2:i%8===0?3:0
@@ -57,30 +94,61 @@ export class Field {
         r:kind===1?3.1+rand()*6.3:kind===2?7+rand()*37:.31+rand()**3*2.67,
         tone:tints[i%tints.length],kind,vx:0,vy:0 })
     }
+    // Small detritus in the water column around each attached rotifer.
+    for(const a of w.animals) if(a.species==='rotifer') {
+      for(let i=0;i<(a===w.animals[0]?195:79);i++) {
+        const p=this.inflow(a)
+        this.motes.push({...p,z:p.z+(rand()-.5)*160,phase:rand()*TAU,r:.37+rand()**2*.86,
+          tone:tints[i%tints.length],kind:4,vx:0,vy:0,source:a})
+      }
+    }
+  }
+  private inflow(a:Animal) {
+    const theta=this.drift()*TAU, r=Math.sqrt(this.drift())
+    return point(a.anchor,(169+127*r*cos(theta))*a.size,111*r*sin(theta)*a.size)
   }
 
   // Passive tracers have no feedback into the ecology and never consume a resource.
   advect(w: World) {
-    const a=w.animals[0],m=mouth(a,a.size)
-    const u=cos(a.a), v=sin(a.a), water={x:0,y:0}
-    const feeding=a.contraction<.17
+    const water={x:0,y:0}
+    const pumps=[]
+    for(const a of w.animals) if(a.species==='rotifer' && a.contraction<.9) {
+      pumps.push({...mouth(a,a.size),s:a.size,u:cos(a.a),v:sin(a.a),
+        speed:(79+7*sin(a.phase))*a.size*(1-a.contraction)**2})
+    }
     for(const d of this.motes) {
-      const x=d.x-m.x,y=d.y-m.y
-      const active=feeding && x*x+y*y<187*187 && Math.abs(d.z)<75
-      if(!active && !w.eddies.length && Math.abs(d.vx)+Math.abs(d.vy)<.13) continue
-      current(w,d.x,d.y,water)
-      if(active) {
-        const along=x*u+y*v,cross=y*u-x*v
-        if(along>-10) {
-          const side=Math.sign(cross)
-          const f=Math.exp(-Math.abs(cross)*.014-Math.abs(along)*.008)
-          const spin=side*inward(along)*f*137
-          const pull=(along>31 ? -86 : 43)*f
-          water.x+=u*pull-v*spin
-          water.y+=v*pull+u*spin
+      // Suspended matter crosses the focal slab over 40–80 seconds. Reuse
+      // slots only beyond the two transparent boundaries, independently of zoom.
+      if(d.source) {
+        d.z+=STEP*(2+d.phase*.32)
+        if(d.z-d.source.z>80) {
+          const p=this.inflow(d.source)
+          d.x=p.x; d.y=p.y; d.z=p.z-80
+          d.vx=d.vy=0
         }
       }
-      d.vx+=(water.x-d.vx)*.21; d.vy+=(water.y-d.vy)*.21
+      const x=d.x+d.vx*STEP*.5,y=d.y+d.vy*STEP*.5
+      if(w.eddies.length) current(w,x,y,water)
+      else water.x=water.y=0
+      for(const m of pumps) {
+        const dx=x-m.x,dy=y-m.y
+        if(dx*dx+dy*dy>260*260*m.s*m.s || Math.abs(d.z-m.z)>88) continue
+        const u=(dx*m.u+dy*m.v)/m.s, v=(dy*m.u-dx*m.v)/m.s
+        if(u<=-5 || Math.abs(v)>136) continue
+        // Velocity is the rotated gradient of a stream function. Inflow on
+        // axis splits around the two discs and returns along the outer edges.
+        const q=clamp((u+5)/41), f=q*q*(3-2*q), df=6*q*(1-q)/41
+        const du=(u-35)/(115*115), dv=v/(53*53)
+        const gain=m.speed*Math.exp(-(u-35)*du-v*dv-((d.z-m.z)/61)**2)
+        const pull=-gain*f*(1-2*v*dv)
+        const spin=gain*v*(df-2*du*f)
+        water.x+=m.u*pull-m.v*spin
+        water.y+=m.v*pull+m.u*spin
+      }
+      if(!water.x && !water.y && !d.vx && !d.vy) continue
+      const response=d.kind===1?.19:d.kind===2?.11:d.r>1.5?.66:1
+      d.vx+=(water.x-d.vx)*response; d.vy+=(water.y-d.vy)*response
+      if(Math.abs(d.vx)+Math.abs(d.vy)<.025) d.vx=d.vy=0
       d.x+=d.vx*STEP; d.y+=d.vy*STEP
     }
   }
@@ -95,16 +163,23 @@ export class Field {
     for (const d of this.motes) {
       if(!visible(d.x,d.y,d.r*3+22)) continue
       const b=sin(d.phase+ct)
-      const x=d.x+10*b+5*sin(d.phase*3+st+t*.3)
-      const y=d.y+12*cos(d.phase+st)+5*cos(d.phase*3+ct+t*.21)
+      const x=d.x-d.vx*(1-alpha)*STEP+(d.kind===4 ? .43*sin(d.phase+t*2.6) : 10*b+5*sin(d.phase*3+st+t*.3))
+      const y=d.y-d.vy*(1-alpha)*STEP+(d.kind===4 ? .39*cos(d.phase*3+t*2) : 12*cos(d.phase+st)+5*cos(d.phase*3+ct+t*.21))
       const z=g.defocus(d.z-v.focus)
       if(overview && (d.r<2.1 || Math.abs(d.z)>105)) continue
-      const c=clamp(1-Math.abs(d.z-v.focus)*.0027,.17,1)
-      g.transform(x,y,d.phase+t*.072+b*.2,1,d.z-v.focus,c)
-      if (d.kind===1) diatom(g,d.r)
+      const c=clamp(1-Math.abs(d.z-v.focus)*.0027,.17,1)*(d.source?1-smooth(48,80,Math.abs(d.z-d.source.z)):1)
+      const tracer=d.kind===4
+      g.transform(x,y,tracer?Math.atan2(d.vy,d.vx):d.phase+t*.072+b*.2,1,d.z-v.focus,c)
+      if (d.kind===1) diatom(g,d.r,d.phase)
       else if(d.kind===2) {
         g.dot(0,0,d.r,d.tone,.20,DUST)
         g.dot(0,0,d.r*1.96,d.tone,.1,BLOOM)
+      } else if(tracer) {
+        const stretch=Math.min(1.75,Math.hypot(d.vx,d.vy)*.006)
+        const r=Math.max(d.r,.73*dpr)
+        const alpha=clamp(d.r/r)*.72
+        g.ellipse(0,0,r+stretch,r,0,d.tone,alpha,DUST)
+        if(d.r*v.scale>1.35) g.ellipse(0,0,r*.65,r*.49,d.phase,d.tone,.43)
       } else {
         const r=Math.max(d.r,(1.3+z*.95)*dpr)
         g.ellipse(0,0,d.kind===3?r*2.45:r,r,0,d.tone,.18+.61*clamp(d.r/r),DUST)
@@ -135,9 +210,9 @@ export class Field {
       const pos=interpolate(c.previous,c,alpha)
       if(!visible(pos.x,pos.y,c.size*3)) return
       const k = 1-.19*c.bud
-      const angle=t*.83+c.id*.86
+      const angle=algaAngle(c.id,t)
       const emerging = c.arrival ? smooth(0,.67,(w.tick-c.arrival)*STEP) : 1
-      g.transform(pos.x,pos.y,angle,1,pos.z-v.focus,emerging*(a ? 1 : .93))
+      g.transform(pos.x,pos.y,angle,1,pos.z-v.focus,emerging*(a ? 1-smooth(0,.17,mealAge(a,alpha)) : .93))
       alga(g,c.size*k,c.id,!!a,!!c.arrival)
       if(c.bud>0){
         g.transform(pos.x+c.size*1.7*c.bud,pos.y,angle*.75,1,pos.z-v.focus)
@@ -151,8 +226,7 @@ export class Field {
       const opacity = Math.max(.21,1-z*.29)
       g.transform(p.x,p.y,p.a,a.size,p.z-v.focus,opacity)
       speciesDraw[a.species](g,a,p,t,alpha)
-      if(a.prey && !a.swallowed) drawCell(a.prey,a)
+      if(a.prey && a.swallowed<.19) drawCell(a.prey,a)
     }
   }
 }
-function inward(a: number){return 1-2*smooth(15,70,a)}

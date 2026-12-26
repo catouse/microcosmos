@@ -1,10 +1,13 @@
 import {Mesh, VACUOLE, GLASS, PIGMENT, FLESH, SHELL, CHLOROPLAST, type Knot} from './mesh.ts'
-import {TAU, random, clawTarget, type Animal, type Pose} from './sim.ts'
+import {TAU, random, smooth, clawTarget, type Animal, type Pose} from './sim.ts'
 import {pearl, gold, amber, ice, granules} from './plankton.ts'
 
 const {sin,cos} = Math
 function antenna(g: Mesh, phase: number, front: boolean) {
-  const dy=front?1:-1, a = (front ? 1.02 : -.8) + dy*(.59*cos(phase)+.08*sin(phase*2))
+  // Forward thrust peaks at sin(phase)=1 in the swimmer. Setae fan out
+  // during that backward stroke and trail the branches on the return.
+  const dy=front?1:-1, a = (front ? 1.18 : -.97) + dy*(-.67*cos(phase)+.07*sin(phase*2))
+  const fan=.69+.31*sin(phase)
   const x=121, y=dy*18+19
   const elbowX=x+57*cos(a), elbowY=y+57*sin(a)
   const k=front?1:.63
@@ -14,7 +17,7 @@ function antenna(g: Mesh, phase: number, front: boolean) {
   for(const s of [-1,1]){
     let u=elbowX,v=elbowY
     for(let i=0;i<3;i++){
-      const theta=a+s*.26+dy*(.29+.38*sin(phase-.24*i))+.12*s*i
+      const theta=a+s*.27*fan+dy*(.36-.22*cos(phase-.24*i))+.12*s*i*fan
       const length=34-i*3+s*2
       const ex=u+cos(theta)*length,ey=v+sin(theta)*length
       g.loft([[u,v,3.45-i*.57],[(u+ex)*.5,(v+ey)*.5,3-i*.56],[ex,ey,2-i*.37]],0xc8e6db,k,SHELL,2)
@@ -22,10 +25,11 @@ function antenna(g: Mesh, phase: number, front: boolean) {
       g.dot(ex,ey,3.4-i*.4,pearl,.82*k,VACUOLE)
       const n=i===2?4:1
       for(let j=0;j<n;j++){
-        const theta2=theta+s*(.18+.13*j+(i<2?.66:0))
+        const theta2=theta+s*(.18+.15*j+(i<2?.66:0))*fan-dy*.21*sin(phase-.72)
         const l=69+9*sin(j*4.8+i)+12*i
         const qx=ex+cos(theta2)*l, qy=ey+sin(theta2)*l
-        const bx=ex+cos(theta2+dy*.23)*l*.65, by=ey+sin(theta2+dy*.23)*l*.65
+        const bend=theta2+dy*(.23*sin(phase-.44)+.08*cos(j*2.33))
+        const bx=ex+cos(bend)*l*.65, by=ey+sin(bend)*l*.65
         g.hair(ex,ey,bx,by,qx,qy,.98,pearl,.83*k,.07,9)
         if(g.px>.6) for(let h=1;h<=12;h++){
           const f=h/14,u=1-f
@@ -71,11 +75,25 @@ export function daphnia(g: Mesh, a: Animal, p: Pose, t: number) {
     const [x,y,r]=gut[i]
     granules(g,i,x,y,r*.97,r*.62,19,3.8,[0x375a27,0x62602b,0xb7a549])
   }
-  const beat=Math.max(0,sin(t*15.6))**2
-  g.ellipse(51,89,27-5*beat,15-4*beat,-.19,0xf6a367,.70)
-  g.ellipse(51,89,28-5*beat,16-4*beat,-.19,pearl,.96,VACUOLE)
+  const systole=t*15.6, beat=Math.max(0,sin(systole))**2
+  const pulse=beat*3.7
+  g.ellipse(51,89,27-5*beat,15-pulse,-.19,0xe77b47,.73)
+  for(let i=0;i<6;i++) {
+    const x=35+i*6.1, y=89-(x-51)*.19
+    const dy=9.6+3*sin(i*.61)-pulse
+    g.hair(x,y-dy,x+7,y,x+3,y+dy,1.04,0xffe2a2,.61,.49,7)
+  }
+  g.ellipse(51,89,28-5*beat,16-pulse,-.19,pearl,.96,VACUOLE)
   for(let i=0;i<4;i++)
-    g.hair(53,94+i*2,82,99-i*2,116,63+i*3,1.42,gold,.59,.48)
+    g.hair(53,93+i*2-pulse,82,99-i*2,116,63+i*3,1.21,gold,.56,.48)
+  // Corpuscles accelerate through the chamber as it contracts.
+  for(let i=0;i<25;i++) {
+    const f=(t*.35-.014*sin(systole*2)+i*.618)%1
+    const x=4+f*119
+    const y=88+6*sin(i*5.7)*(1-.37*beat)+4*sin(f*4.55)-22*f**3
+    const opacity=.9*smooth(0,.18,f)*(1-smooth(.83,1,f))
+    g.ellipse(x,y,1.6+.49*cos(i*2),1.23,-f*.7, i%3===0?pearl:0xf0a36a,opacity)
+  }
   for(let i=0;i<5;i++) {
     const x=68-i*26, y=3-i*5
     const theta=t*12-i*.99, dx=sin(theta)*14
@@ -103,14 +121,24 @@ export function daphnia(g: Mesh, a: Animal, p: Pose, t: number) {
   granules(g,81,136,38,44,38,123,4.4,[gold,ice,amber,0x98acaf],.53)
   g.loft([[165,-30,11],[154,-48,15],[128,-61,10],[107,-59,2]],gold,.78,SHELL)
   g.hair(121,-54,108,-63,78,-66,1.6,pearl,.97)
-  g.ellipse(182,31,32,30,.5,0xebd8aa,.96,VACUOLE)
-  g.dot(184,32,23,0x39180f,1,PIGMENT)
-  for(let j=0;j<37;j++){
-    const b=j*2.39996,r=Math.sqrt(j/37)*19
-    g.dot(184+cos(b)*r,32+sin(b)*r,4.63,j%4===0?0x64291c:0x1f161a,.98)
+  const look=.13*sin(t*2.83)+.08*cos(p.phase*1.07)
+  const eyeX=184+1.65*sin(t*2.1), eyeY=32+look*11
+  for(let j=0;j<9;j++) {
+    const b=1.9+j*.29
+    g.hair(123+j,26-j*.9,143,30+sin(b)*16,eyeX+cos(b)*23,eyeY+sin(b)*23,1.14,0xefcb88,.61,.51,9)
   }
-  g.dot(184,32,24,0xf69a61,.72,VACUOLE)
-  g.dot(177,41,4.9,0xfffaf2,.92)
+  g.ellipse(182,31,32,30,.5,0xebd8aa,.96,VACUOLE)
+  g.dot(eyeX,eyeY,23,0x32150e,1,PIGMENT)
+  for(let j=0;j<37;j++){
+    const b=j*2.39996+look,r=Math.sqrt(j/37)*19
+    const x=eyeX+cos(b)*r,y=eyeY+sin(b)*r
+    g.ellipse(x,y,4.15,4.54,b,j%4===0?0x592619:0x17181d,.99)
+    g.ellipse(x,y,4.28,4.69,b,0xc79968,.65,VACUOLE)
+    g.dot(x-.88,y+1.07,1.46,j%3?0x95816d:0xb4a694,.58)
+  }
+  g.dot(eyeX,eyeY,24,0xf69a61,.84,VACUOLE)
+  g.ellipse(eyeX-8,eyeY+10,4.85,3.1,.72,0xfffaf2,.88)
+  g.dot(eyeX-13,eyeY+4,1.32,pearl,.97)
   g.dot(149,5,6,0x662312,.93,PIGMENT)
   g.hair(111,8,163,-2,170,-52,2.2,pearl,.79,.52,11)
   g.section(24)
@@ -123,19 +151,28 @@ function leg(g: Mesh, i: number, near: boolean, a: Animal, p: Pose, t: number) {
   const y=near?-28:-20
   const claw=clawTarget(a,p,i,near,t)
   const toe=claw.x-side*8, bottom=claw.y+9
-  const knee=x*.59+toe*.41+(i===0?-11:8)+claw.lift*.14
+  const flex=claw.lift/19, brace=p.contraction
+  const knee=x*.59+toe*.41+side*(7+flex*6+3*brace)
   const mid=y+(bottom-y)*.44
   const fill=near ? 0xe4c093 : 0xa6a687
-  const low: Knot[]=[[x,y+17,12],[x,y,24],[knee,mid,22],[toe-3*side,bottom+10,15],[toe,bottom,9],[toe+3*side,bottom-2,1]]
-  g.loft(low,fill,near?.82:.6,SHELL,5)
-  g.hair(x-8,y+2,knee-5,mid-3,toe-6,bottom,2.6,0xf4bc7a,.68,.47,9)
-  g.hair(x+13,y-1,knee+11,mid+1,toe+4,bottom,1.29,pearl,.62,.61,9)
-  granules(g,i+38,knee,mid,14,16,31,2.4,[gold,amber,0x90663d])
+  const low: Knot[]=[[x,y+16,6],[x,y,24+brace*2],[knee,mid,22+flex*2],[toe-3*side,bottom+11,16+brace*3],[toe,bottom,10],[toe+3*side,bottom-2,1]]
+  g.loft(low,fill,near?.41:.33,FLESH,5)
+  for(const s of [-1,1]) {
+    g.loft([[x+9*s,y+4,1],[knee+8*s,mid+5,4+brace*2+flex],[toe+4*s,bottom+6,2],[toe+2*s,bottom,1]],
+      s===1?0xffda9b:0xc48a4c,.65,FLESH)
+    g.hair(x+10*s,y+3,knee+s*11,mid-2,toe+s*4,bottom,.95,pearl,.65,.48,9)
+  }
+  granules(g,i+38,knee,mid,16,16,54,2.7,[gold,amber,0x90663d])
+  g.loft(low,fill,near?.81:.61,SHELL,5)
+  const spread=1-.52*brace
   for(let j=0;j<3;j++) {
-    g.hair(toe-15*side,bottom+8+j*4,toe,bottom+2+j*3,toe+13*side,bottom+8+j*3,1.04,0xffe7bf,.79,.54,8)
-    const q=toe+(j-1)*6
-    g.loft([[q,bottom+4,2.75],[q+side*4,bottom-6,2.17],[q+side*9,bottom-9,1.25],[q+side*13,bottom-5,.05]],0xf4e4b8,.96,FLESH)
-    g.hair(q+side*4,bottom-5,q+side*11,bottom-6,q+side*9,bottom-1,1.21,pearl,.92)
+    const h=bottom+6+j*(4-flex)
+    g.hair(toe-14*side,h+2,toe,h-5+sin(i+j),toe+12*side,h+.6,1.18,0x6a4c29,.62,.36,8)
+    g.hair(toe-14*side,h+3.5,toe,h-3.2+sin(i+j),toe+10*side,h+1.4,.91,0xffe7bf,.78,.39,8)
+    const q=toe+(j-1)*6.9*spread
+    g.loft([[q,bottom+4,2.75],[q+side*4,bottom-5,2.26],[q+side*8,bottom-9,1.52],
+      [q+side*(13+flex),bottom-6,.9],[q+side*(13+2*flex-brace*2),bottom-2+brace,.06]],0xfaf2d7,.96,FLESH)
+    g.hair(q+side*4,bottom-5,q+side*10,bottom-6,q+side*8,bottom-.3,1.21,pearl,.92)
   }
 }
 
@@ -147,7 +184,7 @@ export function tardigrade(g: Mesh, a: Animal, p: Pose, t: number) {
     [-16,4,65],[8,4,68],[33,3,61],[46,2,64],[67,1,63],[89,2,54],[101,1,48],[118,2,51],[136,0,47],[153,-4,32],[162,-7,11],[163,-8,1]]
   for (const q of body) {
     q[1] += sin(q[0]*.038-p.phase)*2.17
-    q[0]*=k; q[2]*=rise
+    q[0]*=k; q[2]*=rise*(1+.024*cos(q[0]*.062-p.phase*1.2))
   }
   g.loft(body,0xcdac78,.84,SHELL,6)
   for (let i=0;i<8;i++) {
@@ -167,38 +204,44 @@ export function tardigrade(g: Mesh, a: Animal, p: Pose, t: number) {
   g.loft(gut,0xffdfa1,.68,GLASS,5)
   const rand = random(a.id*33)
   for(let i=0;i<119;i++){
-    const x=(rand()-.5)*229*k,y=(rand()-.5)*95
+    const x=((rand()-.5)*229+2*sin(.73*p.phase+i))*k,y=(rand()-.5)*95+1.88*cos(p.phase-i)
     const r=rand()*4.92+2.41
     g.ellipse(x,y,r*1.31,r,rand()*5,i%3?0xd7b18a:pearl,.49,VACUOLE)
     g.dot(x-1,y+.4,r*.51,i%4?0xb98755:0xd49c67,.64)
   }
   // Sclerified buccal tube, pharyngeal bulb, paired stylets, pigment cups and lips.
-  g.ellipse(102*k,-6,24*k,21,.15,0xe2ae7d,.74)
-  g.ellipse(102*k,-6,24*k,21,.15,0xf6ffd4,.92,VACUOLE)
+  const pump=Math.max(0,cos(t*5.4+.68*sin(t*2.5)))**2*(1-p.contraction)
+  g.ellipse(102*k,-6,(24+1.6*pump)*k,21-2.8*pump,.15,0xd59258,.82)
+  g.ellipse(102*k,-6,(24+1.6*pump)*k,21-2.8*pump,.15,0xf6ffd4,.92,VACUOLE)
   for(let s=-1;s<=1;s+=2) {
-    for(let i=0;i<4;i++) g.hair(88*k,-5+s*(i*3),110*k,-6+s*11,125*k,-8+s*(i+2),1.42,0xffe5b0,.83,.47)
+    for(let i=0;i<4;i++) g.hair(88*k,-5+s*(i*3),110*k,-6+s*(11-pump*4),125*k,-8+s*(i+2),1.42,0xffe5b0,.83,.47)
+    for(let j=0;j<3;j++) g.ellipse((94+8.4*j)*k,-6+s*(4.7-pump),3.64*k,1.65,-.14,0xf7e59c,.87)
     g.loft([[117*k,-7+s*2,3],[139*k,-8+s*3,2.36],[168*k,-9+s*4,.86]],pearl,.97,SHELL)
-    g.hair(115*k,-5+s*13,144*k,-2+s*7,160*k,-9+s*6,1.52,0xf6d1a4,.91,.47)
+    g.hair(115*k,-5+s*13,144*k,-2+s*7,(160+6*pump)*k,-9+s*6,1.52,0xf6d1a4,.91,.47)
     g.ellipse((128+s*5)*k,15+s*6,5.7,3.78,.53*s,0x301c14,.91,PIGMENT)
     g.ellipse((127+s*5)*k,16+s*6,1.6,.9,.42,pearl,.93)
   }
   g.ellipse(164*k,-9,7.3*k,13+wave,.06,0xf6d7ab,.94,VACUOLE)
-  g.ellipse(166*k,-8,3.9*k,9+wave,.06,0x6b4031,.78,PIGMENT)
+  g.ellipse(166*k,-8,(3.2+1.6*pump)*k,8+wave+2*pump,.06,0x6b4031,.78,PIGMENT)
   g.section(28)
   g.loft(body,0xedcf9e,.92,SHELL,7)
   for(let i=0;i<4;i++) {
     const q=body[[4,7,10,14][i]],x=q[0],r=q[2]
-    for(let j=-1;j<2;j++) {
-      g.hair(x+j*4,r+q[1],x+23+j*6-6*sin(p.phase+i),9,x-2+j*3,8-r,2.51,j===0?0x4a3626:0xffe6c7,.58,.34,18)
+    for(let j=-2;j<=2;j++) {
+      const d=j*(3.25-p.contraction*.79)
+      const bend=14+4*cos(i*3+j*.42)-7*sin(p.phase+i)
+      g.hair(x+d,r+q[1]-Math.abs(j),x+bend+d*1.23,9,x-4+d*.65,7-r,
+        j===0?3.91:1.4,j%2===0?0x694328:0xffdeb0,j===0?.59:.47,.25,18)
     }
   }
-  for(let i=0;i<(g.px>.55?937:246);i++){
+  const detail=smooth(.33,.91,g.px)
+  for(let i=0;i<(detail?937:246);i++){
     const v=1+rand()*(body.length-3), idx=Math.floor(v)
     const q=body[idx],b=body[idx+1],f=v-idx
     const x=q[0]+f*(b[0]-q[0]), r=q[2]+f*(b[2]-q[2])
     const y=q[1]+(.5-rand())*r*1.85
     const s=rand()*1.4+.37
-    g.dot(x,y,s,i%3?0xffe7b7:0x765134,.28+.4*rand())
+    g.ellipse(x,y,s*(1+.28*sin(v)),s*.73,v,i%3?0xffe7b7:0x765134,(.28+.4*rand())*(i<246?1:detail))
   }
   g.section(18)
   for(let i=0;i<4;i++) leg(g,i,true,a,p,t)

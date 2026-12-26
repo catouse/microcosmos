@@ -1,4 +1,4 @@
-import { clamp, mix, point, pose, RADIUS, smooth, type Animal, type XY } from './sim.ts'
+import { clamp, interpolate, mealAge, mix, mouth, point, pose, RADIUS, smooth, type Animal, type XY } from './sim.ts'
 import type {View} from './optics.ts'
 
 export const MAX_ZOOM = 400
@@ -12,7 +12,7 @@ export function toScreen(v: View, x: number, y: number) {
   return {x:(x-v.x)*v.scale+v.width*.5, y:(v.y-y)*v.scale+v.height*v.axis}
 }
 export function fieldScale(v: View) {
-  const ideal = (v.width<650 ? 62:86) / v.scale
+  const ideal = (v.width<=720 ? 50:86) / v.scale
   const power = 10**Math.floor(Math.log10(ideal))
   const m = [1,2,5,10].reduce((best,n)=>Math.abs(Math.log(ideal/power/n))<Math.abs(Math.log(ideal/power/best))?n:best)
   const size = power*m
@@ -32,6 +32,14 @@ export function framing(a: Animal, width: number, height: number) {
   return clamp(Math.min(freeWidth/x,freeHeight/y)/(span*a.size*scaleAtOne(width,height)), 3.68, MAX_ZOOM)
 }
 
+// Leave room above the central rotifer for the algal bed, and to the left
+// for the water flea's swimming stroke. Portrait retains the central trio.
+function pondFrame(width:number,height:number) {
+  const span=Math.min(width/1640,height/988)
+  const wide=smooth(.86,1.37,width/height)
+  return {x:-44*wide,y:92*wide,zoom:clamp(span/scaleAtOne(width,height),6.7,10.5)}
+}
+
 function aim(a: Animal, alpha:number, offset: XY) {
   const p=pose(a,alpha)
   const x=a.species==='rotifer' ? (52+offset.x)*(1-.49*p.contraction) : offset.x
@@ -46,14 +54,40 @@ function aim(a: Animal, alpha:number, offset: XY) {
   return at
 }
 
+// Keep the capture cone in view until contact. The same cell then becomes the
+// centre of the optical field as the mastax and the gut take over.
+function mealFrame(a:Animal, alpha:number, v:View) {
+  const p=pose(a,alpha), s=a.size
+  const wide=framing(a,v.width,v.height)
+  const body=point(p,52*s*(1-.49*p.contraction),0)
+  if(!a.prey) return {...body,zoom:wide}
+  const cell=interpolate(a.prey.previous,a.prey,alpha)
+  const lips=mouth(p,s)
+  const u=mealAge(a,alpha)
+  const bite=smooth(.02,.97,u), release=smooth(3,3.52,u)
+  const dx=cell.x-lips.x, dy=cell.y-lips.y
+  const x=lips.x+dx*.47-12*s*Math.cos(p.a)
+  const y=lips.y+dy*.47-12*s*Math.sin(p.a)
+  const compact=v.height<=620 && v.width>520
+  const portrait=v.width<=720 && !compact
+  const w=v.width*(portrait?.78:.7),h=Math.max(140,v.height-(compact?150:portrait?360:240))
+  const width=mix((portrait?106:133)*s+Math.abs(dx),(portrait?82:106)*s,bite)
+  const height=mix(122*s+Math.abs(dy),73*s,bite)
+  const zoom=clamp(Math.min(w/width,h/height)/scaleAtOne(v.width,v.height),wide,MAX_ZOOM)
+  return {x:mix(mix(x,cell.x,bite),body.x,release), y:mix(mix(y,cell.y,bite),body.y,release),
+    z:p.z,zoom:mix(zoom,wide,Math.max(release,.46*smooth(.08,.93,p.contraction)))}
+}
+
 export class Camera {
   view: View = {x:0,y:0,zoom:1,scale:1,width:1,height:1,axis:.45,focus:0,light:1}
   follow: Animal | null = null
+  feeding = false
   offset: XY = {x:0,y:0}
   focusOffset = 0
   target = {x:0,y:0,zoom:1}
-  flight: {from:XY & {zoom:number,focus:number},time:number,duration:number,pullback:number} | null = null
+  flight: {from:XY & {zoom:number,focus:number},time:number,duration:number,pullback:number,same:boolean} | null = null
   private autoFit = false
+  private velocity = {x:0,y:0,zoom:0}
   private lastAlpha = 1
   private surfaceAxis = .459
   private fieldAxis = .459
@@ -74,28 +108,42 @@ export class Camera {
     v.axis=mix(this.surfaceAxis,this.fieldAxis,smooth(1,2.35,v.zoom))
     v.scale=scaleAtOne(v.width,v.height)*v.zoom
   }
-  travel(to:'home'|'pond'|Animal, instant=false) {
+  travel(to:'home'|'pond'|Animal, instant=false, feeding=false) {
     const v=this.view
+    const same=to===this.follow
     this.follow=typeof to==='object'?to:null
+    this.feeding=feeding && this.follow?.species==='rotifer'
+    this.velocity={x:0,y:0,zoom:0}
     this.autoFit=!!this.follow
-    this.focusOffset=0
+    if(!same) this.focusOffset=0
     this.offset={x:0,y:0}
-    const end=this.follow ? aim(this.follow,1,this.offset) : {x:0,y:0}
-    const zoom = this.follow ? framing(this.follow,v.width,v.height) :
-      to==='home'?1: Math.min(10.5,Math.max(6.7,v.width/scaleAtOne(v.width,v.height)/1500))
-    this.target={x:end.x,y:end.y,zoom}
+    const end=this.follow
+      ? this.feeding ? mealFrame(this.follow,this.lastAlpha,v) :
+        {...aim(this.follow,this.lastAlpha,this.offset),zoom:framing(this.follow,v.width,v.height)}
+      : to==='pond' ? pondFrame(v.width,v.height) : {x:0,y:0,zoom:1}
+    const {x,y,zoom}=end
+    this.target={x,y,zoom}
     const travel=Math.hypot(v.x-end.x,v.y-end.y)
     const pullback=Math.max(0,Math.log(Math.min(v.zoom,zoom)*travel*scaleAtOne(v.width,v.height)/v.width*1.25))
     const duration = .62+.37*Math.abs(Math.log(v.zoom/zoom))+.38*pullback
-    this.flight={from:{...v},time:0,duration:instant?.001:Math.min(2.12,duration),pullback}
+    this.flight={from:{...v},time:0,duration:instant?.001:Math.min(2.12,duration),pullback,same}
   }
   detach() {
     this.follow=null
+    this.feeding=false
     this.autoFit=false
     this.flight=null
     this.offset={x:0,y:0}
     this.focusOffset=this.view.focus
     this.target={x:this.view.x,y:this.view.y,zoom:this.view.zoom}
+  }
+  // Manual zoom takes over from the current visual centre, including any lag.
+  private stopFeeding() {
+    if(!this.feeding || !this.follow) return
+    this.feeding=false
+    const at=aim(this.follow,this.lastAlpha,this.offset)
+    this.target={x:at.x,y:at.y,zoom:this.view.zoom}
+    this.shift(this.view.x-at.x,this.view.y-at.y)
   }
   private bound() {
     const t=this.target
@@ -120,6 +168,7 @@ export class Camera {
     const v=this.view
     next=clamp(next,1,MAX_ZOOM)
     if (this.flight || (next<3.45 && this.follow)) this.detach()
+    this.stopFeeding()
     this.autoFit=false
     const before=this.target.zoom
     this.target.zoom=next
@@ -128,23 +177,35 @@ export class Camera {
   }
   pan(px:number,py:number,keepTracking=false) {
     if(this.flight || (this.follow && !keepTracking)) this.detach()
+    this.stopFeeding()
     const x=this.target.x, y=this.target.y
     this.shift(-px/this.view.scale,py/this.view.scale)
     this.view.x+=this.target.x-x
     this.view.y+=this.target.y-y
   }
-  update(dt:number,alpha:number) {
+  // A critically damped response rounds the start of a new capture and a
+  // sudden release without overshooting the retracting head.
+  private ease(key:'x'|'y'|'zoom',rate:number,dt:number) {
+    const d=this.view[key]-this.target[key]
+    const slope=this.velocity[key]+rate*d
+    const decay=Math.exp(-dt*rate)
+    this.velocity[key]=(this.velocity[key]-rate*slope*dt)*decay
+    this.view[key]=this.target[key]+(d+slope*dt)*decay
+  }
+  update(dt:number,alpha:number,hold=false) {
     const v=this.view,a=this.follow,t=this.target
     let focus=this.focusOffset
     this.lastAlpha=alpha
     if(a) {
       if (this.autoFit && a.species==='paramecium') t.zoom=framing(a,v.width,v.height)
       const x=t.x, y=t.y
-      const p=aim(a,alpha,this.offset)
+      const close=this.feeding ? mealFrame(a,alpha,v) : null
+      const p=close || aim(a,alpha,this.offset)
+      if(close) t.zoom=close.zoom
       t.x=p.x; t.y=p.y
       focus+=p.z
       this.bound()
-      if(!this.flight) { v.x+=t.x-x; v.y+=t.y-y }
+      if(!this.flight && !close) { v.x+=t.x-x; v.y+=t.y-y }
     }
     const f=this.flight
     if(f) {
@@ -156,6 +217,14 @@ export class Camera {
       v.zoom=Math.max(1,Math.exp(mix(Math.log(f.from.zoom),Math.log(t.zoom),q)-f.pullback*s*s))
       v.focus=mix(f.from.focus,focus,q)
       if(q===1) this.flight=null
+    } else if(this.feeding) {
+      if(!hold) {
+        const rate=a?.alarm && a.swallowed ? 23 : 14
+        this.ease('x',rate,dt)
+        this.ease('y',rate,dt)
+        this.ease('zoom',a?.alarm ? 21 : 10,dt)
+      }
+      v.focus=mix(v.focus,focus,1-Math.exp(-dt*16))
     } else {
       const k=1-Math.exp(-dt*16)
       const lerp=(x:number,y:number) => Math.abs(x-y)<.00012 ? y : mix(x,y,k)

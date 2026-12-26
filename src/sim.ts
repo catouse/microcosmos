@@ -87,6 +87,7 @@ export function point(p: Pose, u: number, v: number) {
     y: p.y + Math.sin(p.a) * u + Math.cos(p.a) * v, z: p.z }
 }
 export const mouth = (p: Pose, size: number) => point(p, 111 * (1 - p.contraction * .49) * size, 0)
+export const mealAge = (a: Animal, alpha:number) => Math.max(0,a.swallowed-(1-alpha)*STEP)
 
 function addAnimal(w: World, species: Species, x: number, y: number, z: number, a: number, size = 1) {
   const p = { x, y, z, a, phase: w.random() * TAU, contraction: 0 }

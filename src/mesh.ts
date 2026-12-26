@@ -46,6 +46,20 @@ export class Mesh {
     this.section()
     this.px = size * this.scale
   }
+  // A captured cell keeps its own texture coordinates and orientation while
+  // being drawn between the back and front surfaces of the animal.
+  inset(x:number, y:number, angle:number, size:number, alpha:number, draw:()=>void) {
+    const ox=this.cx, oy=this.cy, c=this.cos, s=this.sin, u=this.unit, a=this.alpha
+    this.cx+=u*(c*x-s*y); this.cy+=u*(s*x+c*y)
+    this.cos=c*Math.cos(angle)-s*Math.sin(angle)
+    this.sin=s*Math.cos(angle)+c*Math.sin(angle)
+    this.alpha*=alpha
+    this.unit*=size
+    this.px=this.unit*this.scale
+    draw()
+    this.cx=ox; this.cy=oy; this.cos=c; this.sin=s
+    this.unit=u; this.alpha=a; this.px=u*this.scale
+  }
   private reserve(n: number, m: number) {
     if ((this.vertices+n)*FLOATS > this.data.length) {
       const grow = new Float32Array(this.data.length * 2)

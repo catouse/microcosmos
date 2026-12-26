@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Camera, toScreen, toWorld, fieldScale } from '../src/camera.ts'
-import { createWorld, step, mouth, point, pose, STEP, clawTarget, bedY } from '../src/sim.ts'
+import { createWorld, step, stir, mouth, point, pose, STEP, clawTarget, bedY } from '../src/sim.ts'
 
 function settle(cam) {
   for(let i=0;i<195;i++) cam.update(STEP,1)
@@ -59,6 +59,74 @@ test('all captured algae and the mouth stay visible across portrait and wide lay
     }
   }
   assert.ok(frames>4400)
+})
+
+test('the feeding close-up tracks a real cell through swallowing, retraction and recovery',()=>{
+  for(const jet of [0,182,313]) {
+    const world=createWorld(),a=world.animals[0]
+    const cameras=[[320,568],[390,844],[840,393],[1280,720],[1920,1080]].map(([width,height])=>{
+      const c=new Camera()
+      c.resize(width,height)
+      c.travel(a,true,true)
+      return c
+    })
+    for(let i=0;i<1260;i++){
+      if(jet && i===jet) {
+        const m=mouth(a,a.size)
+        stir(world,m.x,m.y,370,-220,200)
+      }
+      step(world)
+      for(const c of cameras) {
+        const {x,y,scale,width,height}=c.view
+        c.update(STEP,1)
+        if(i>0) {
+          const delta=scale*Math.hypot(c.view.x-x,c.view.y-y)
+          assert.ok(delta<Math.min(width,height)*(a.alarm?.10:.045))
+        }
+        if(!jet && i===321) assert.ok(c.view.zoom>43)
+        if(a.prey) {
+          const p=toScreen(c.view,a.prey.x,a.prey.y)
+          assert.ok(p.x>width*.10 && p.x<width*.90 && p.y>height*.10 && p.y<height*.9)
+        }
+      }
+    }
+    assert.ok(a.meals>=1)
+  }
+})
+
+test('manual takeover holds the pointer even during a moving close-up',()=>{
+  const world=createWorld(),a=world.animals[0], c=new Camera()
+  c.resize(1280,720)
+  c.travel(a,true,true)
+  for(let i=0;i<353;i++) { step(world); c.update(STEP,.6) }
+  const p=toWorld(c.view,464,271)
+  c.zoomTo(200,464,271)
+  assert.equal(c.feeding,false)
+  assert.equal(c.follow,a)
+  for(let i=0;i<80;i++) {
+    c.update(STEP,.6)
+    const pixel=toScreen(c.view,p.x,p.y)
+    assert.ok(Math.hypot(pixel.x-464,pixel.y-271)<.01)
+  }
+})
+
+test('holding the close-up freezes the exact frame while allowing refocus and single steps',()=>{
+  const w=createWorld(),c=new Camera(),a=w.animals[0]
+  c.resize(1280,720)
+  c.travel(a,true,true)
+  for(let i=0;i<278;i++) { step(w); c.update(STEP,.4) }
+  const {x,y,zoom,focus}=c.view
+  c.focusOffset=17
+  for(let i=0;i<80;i++) c.update(STEP,.4,true)
+  assert.deepEqual([c.view.x,c.view.y,c.view.zoom],[x,y,zoom])
+  assert.ok(abs(c.view.focus-focus-17)<1e-6)
+  const cell=a.prey,age=a.swallowed
+  step(w)
+  c.update(STEP,.4)
+  assert.equal(a.prey,cell)
+  assert.ok(abs(a.swallowed-age-STEP)<1e-9)
+  assert.ok(c.view.zoom>zoom)
+  assert.equal(w.tick,279)
 })
 
 test('a stepping tardigrade plants each claw relative to its swaying filament',()=>{
