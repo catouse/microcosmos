@@ -76,6 +76,7 @@ export class Playback {
   private id:number
   private initialPhase:number
   private span:number
+  private leadingCue?:Moment
   readonly startAlpha:number
   start=0
   end:number
@@ -144,10 +145,10 @@ export class Playback {
       this.forwardPaths.delete(frame)
     }
     camera.trackStep()
-    if(!cache) return
+    const cue=frame>this.prepared?moment(w,a,frame,this.initialPhase,alarm):undefined
+    if(!cache) return cue
     if(frame>this.prepared) {
       this.subjects.set(frame,structuredClone(a))
-      const cue=moment(w,a,frame,this.initialPhase,alarm)
       if(cue) this.moments.push(cue)
       this.prepared=frame
     }
@@ -172,18 +173,30 @@ export class Playback {
 
   // Sample one pass of [start, end) on a private copy. Neither cancelling
   // halfway through nor encoding faster than real time moves the live lens.
-  *selectionFrames(count:number) {
+  *selectionFrames(count:number,captions=false) {
     if(!this.loop) return
     const {start,end}=this.loop
     const at=this.anchor(start)
     const scene=this.copy(at?this.recent.get(at)!:this.first)
+    // The rail may still be warming up. Collect new cues on the private
+    // simulation, including those between two output frames.
+    const cues=captions?this.moments.slice():undefined
+    if(this.leadingCue) cues?.unshift(this.leadingCue)
     for(let i=0;i<count;i++) {
-      const offset=snap(this.startAlpha+(end-start)*i/count)
+      const elapsed=(end-start)*i/count
+      const offset=snap(this.startAlpha+elapsed)
       const tick=this.origin+start+Math.floor(offset)
-      while(scene.world.tick<tick) this.simulate(scene,false)
+      while(scene.world.tick<tick) {
+        const cue=this.simulate(scene,false)
+        if(cue) cues?.push(cue)
+      }
       const alpha=offset%1
       scene.camera.update(0,alpha)
-      yield {...scene,alpha}
+      // Use the same clock as the rail, independent of interpolation phase.
+      const frame=start+elapsed
+      const cue=cues?.findLast(m=>m.frame<=frame)
+      const caption=cue && (frame-cue.frame)*STEP<2?cue:undefined
+      yield {...scene,alpha,caption}
     }
   }
 
@@ -229,7 +242,10 @@ export class Playback {
   }
   private setRail(end:number) {
     this.end=end
-    this.start=railStart(end)
+    const start=railStart(end)
+    // A subtitle can outlast its marker when the timeline scrolls.
+    if(start!==this.start) this.leadingCue=this.moments.findLast(m=>m.frame<start)
+    this.start=start
     for(const t of this.recent.keys()) if(t<this.start) this.recent.delete(t)
     for(const t of this.subjects.keys()) if(t<=this.start) this.subjects.delete(t)
     for(const t of this.forwardPaths.keys()) if(t<this.start) this.forwardPaths.delete(t)
@@ -298,6 +314,7 @@ export class Playback {
       this.recent.clear()
       this.subjects.clear()
       this.moments=[]
+      this.leadingCue=undefined
       this.prepared=0
       this.preview=null
     }

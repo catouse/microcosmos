@@ -1,5 +1,5 @@
 import './style.css'
-import {createElement, createIcons, BookOpen, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
+import {createElement, createIcons, BookOpen, Captions, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
   ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, Repeat2, Link, Download, ZoomIn, ScanEye, Gauge, StepBack, StepForward, CornerUpLeft, X} from 'lucide'
 import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, step, STEP, stir, STRAIN,
   type Animal, type Species, type World} from './sim.ts'
@@ -17,6 +17,7 @@ const canvas = $<HTMLCanvasElement>('#lens')
 const help = $<HTMLDialogElement>('#help')
 const linkDialog = $<HTMLDialogElement>('#linkDialog')
 const loading = button('loading')
+const annotations = $('#annotations')
 let exporting:AbortController|null=null
 const zoom = $<HTMLInputElement>('#zoom')
 const slider = $<HTMLInputElement>('#adjustValue')
@@ -35,7 +36,7 @@ let playback:Playback|null=null
 const labels = {
   volvox:['团藻','Volvox'], paramecium:['草履虫','Paramecium'], rotifer:['轮虫','Rotifera'],
   daphnia:['水蚤','Daphnia'], tardigrade:['水熊虫','Tardigrada']
-}
+} as const
 let display: ReturnType<typeof microscope>
 let paused = false, panMode=false, dirty=true, alpha=0, last=0
 const timeline=bindTimeline(()=>paused,jump)
@@ -271,6 +272,7 @@ function changeSpeed() {
 }
 function setPlayback(next:Playback|null) {
   if(playback===next) return
+  if(!annotations.hidden) showAnnotations(false)
   const changed=!!playback!==!!next
   playback?.finish()
   playback=next
@@ -337,12 +339,22 @@ async function shareClip() {
   }
 }
 
+function showAnnotations(open:boolean) {
+  annotations.hidden=!open
+  button('annotate').setAttribute('aria-expanded',String(open))
+}
+
 async function saveClip(format:Format) {
   const p=playback
   if(!p?.loop || exporting) return
   const {start,end}=p.loop
-  const name=labels[camera.follow!.species][0]
-  const file='微观宇宙-'+name+'-'+(start*STEP).toFixed(3)+'-'+(end*STEP).toFixed(3)+'s-'+p.speed+'x.'+format
+  const name=labels[camera.follow!.species]
+  const options={
+    name:$<HTMLInputElement>('#withName').checked?name:undefined,
+    scale:$<HTMLInputElement>('#withScale').checked,
+    captions:$<HTMLInputElement>('#withCaptions').checked
+  }
+  const file='微观宇宙-'+name[0]+'-'+(start*STEP).toFixed(3)+'-'+(end*STEP).toFixed(3)+'s-'+p.speed+'x.'+format
   const job=exporting=new AbortController()
   const app=$('#app')
   app.inert=true
@@ -355,7 +367,7 @@ async function saveClip(format:Format) {
   progress(0)
   loading.hidden=false
   try {
-    const blob=await encodeSelection(format,p,canvas,draw,job.signal,progress)
+    const blob=await encodeSelection(format,p,canvas,draw,job.signal,progress,options)
     job.signal.throwIfAborted()
     const link=document.createElement('a')
     link.download=file
@@ -556,7 +568,7 @@ function pointerInput() {
 }
 
 function controls() {
-  createIcons({icons:{BookOpen,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,Link,Download,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
+  createIcons({icons:{BookOpen,Captions,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,Link,Download,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
   for(let i=0;i<=35;i++){
     const tick=document.createElement('i')
     tick.style.bottom=i/35*100+'%'
@@ -577,6 +589,7 @@ function controls() {
   button('replay').onclick=replay
   button('loop').onclick=toggleLoop
   button('share').onclick=shareClip
+  button('annotate').onclick=()=>showAnnotations(!!annotations.hidden)
   button('gif').onclick=()=>saveClip('gif')
   button('mp4').onclick=()=>saveClip('mp4')
   supportsVideo().then(ok=>button('mp4').hidden=!ok)
@@ -618,9 +631,14 @@ function controls() {
     fullscreen.setAttribute('aria-label',fullscreen.title)
     fullscreen.replaceChildren(createElement(document.fullscreenElement?Minimize:Maximize))
   }
+  function dismissAnnotations(e:Event) {
+    if(!annotations.hidden && !(e.target as Element).closest('#annotate,#annotations')) showAnnotations(false)
+  }
   document.addEventListener('pointerdown',e=>{
     if(!(e.target as HTMLElement).closest('#adjust')) closePanel()
+    dismissAnnotations(e)
   })
+  document.addEventListener('focusin',dismissAnnotations)
   // A mouse click should leave Space available for pausing. Tab retains native button activation.
   document.addEventListener('click',e=>{
     if(e.detail && document.activeElement instanceof HTMLButtonElement && !help.open) document.activeElement.blur()
@@ -629,6 +647,13 @@ function controls() {
     if(e.ctrlKey||e.altKey||e.metaKey||help.open||linkDialog.open) return
     if($('#app').inert) {
       if(e.key==='Escape') loading.click()
+      return
+    }
+    if(!annotations.hidden) {
+      if(e.key==='Escape') {
+        showAnnotations(false)
+        button('annotate').focus({preventScroll:true})
+      }
       return
     }
     if(e.key==='Escape'){

@@ -43,16 +43,31 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
 #guide { border-radius:30px; height:43px; font-size:14px; padding:0 18px; white-space:nowrap; }
 #guide svg,#clipActions svg { width:17px; }
 #clipActions {
-  display:flex; align-items:center; height:43px; color:var(--accent);
+  display:flex; align-items:center; height:43px; color:var(--accent); position:relative;
   background:rgba(22,54,35,.82); border-color:#ccffa66b; border-radius:24px;
 }
-#clipActions button { height:100%; padding:0 14px; gap:7px; border-radius:24px; white-space:nowrap; }
+#clipActions button { height:100%; padding:0 11px; gap:7px; border-radius:24px; white-space:nowrap; }
 #clipActions #share { font-size:14px; }
 #clipActions button:not(#share) { position:relative; font:500 13px var(--number); }
 #clipActions button:not(#share)::before {
   content:""; width:1px; height:15px; background:#d3ffac54; position:absolute; left:0;
 }
 #mp4:not([hidden]) + #gif svg { display:none; }
+#clipActions #annotate { font-family:inherit; padding-right:14px; }
+#annotate[aria-expanded=true] { background:#d5ffa31f; }
+#clipActions:has(:checked) #annotate { background:var(--accent); color:#133222; }
+#clipActions:has(:checked) #annotate::before { display:none; }
+#clipActions:has(#annotate[aria-expanded=true]) { z-index:2; }
+#annotations {
+  position:absolute; top:calc(100% + 9px); right:0; min-width:158px;
+  border-radius:16px; background:rgba(5,27,21,.95); padding:6px; color:#f8fff3;
+}
+#annotations label {
+  display:flex; align-items:center; gap:10px; padding:0 11px; min-height:40px; border-radius:10px;
+  cursor:pointer; font-size:14px; white-space:nowrap;
+}
+#annotations input { accent-color:var(--accent); margin:0; width:16px; height:16px; }
+#annotations label:has(:checked) { color:var(--accent); }
 #play svg { width:18px; stroke-width:1.88; }
 #fullscreen svg { width:18px; height:18px; }
 #dive {
@@ -225,6 +240,7 @@ dialog .heading h2 { font-size:23px; }
   #subjects button:hover,#adjust button:hover { color:#edffdb; }
   #modes button:not(:disabled):not([aria-pressed=true]):hover { background-color:#effff020; color:var(--accent); }
   #clipActions button:hover { background:#d5ffa31f; }
+  #annotations label:hover { background:#d5ffa314; }
 }
 @media (max-width:930px) {
   :root { --edge:22px; --thumb:49px; }
@@ -235,20 +251,21 @@ dialog .heading h2 { font-size:23px; }
 @media (min-width:721px) and (max-width:930px) and (min-height:621px) {
   #modes:has(#playback:not([hidden])) { top:max(92px,calc(4.1vh + 55px)); }
 }
-@media (min-width:931px) and (max-width:1560px) {
+@media (min-width:931px) and (max-width:1660px) {
   #clipActions:not([hidden]) + #guide { width:43px; padding:0; }
   #clipActions:not([hidden]) + #guide span { display:none; }
 }
-@media (max-width:1400px), (max-height:620px) {
-  #share span { display:none; }
+@media (max-width:1499px), (max-height:620px) {
+  #share span,#annotate svg { display:none; }
+  #clipActions #annotate { padding-right:10px; }
 }
-@media (min-width:931px) and (max-width:1239px) {
+@media (min-width:931px) and (max-width:1299px) {
   .tools:has(#clipActions:not([hidden])) { gap:5px; }
   #clipActions { height:38px; }
   #clipActions button { padding:0 7px; }
   #clipActions:not([hidden]) ~ button { width:38px; height:38px; }
   #clipActions :is(#mp4,#gif) svg { display:none; }
-  #modes:has(#playback:not([hidden])) { left:calc(50% - 20px); }
+  #modes:has(#playback:not([hidden])) { left:calc(50% - 40px); }
 }
 @media (max-width:720px) and (min-height:621px), (max-width:520px) {
   :root { --base:calc(24px + env(safe-area-inset-bottom)); --edge:18px; --thumb:clamp(36px,10.9vw,52px); }
@@ -303,7 +320,7 @@ dialog .heading h2 { font-size:23px; }
   #guide span { display:none; }
   #guide,#clipActions:not([hidden]) ~ button,.tools .circle,#adjust .circle { width:34px; height:34px; padding:0; }
   #clipActions { height:34px; }
-  #clipActions button { padding:0 9px; }
+  #clipActions button { padding:0 8px; }
   .tools { gap:7px; }
   #magnification { gap:13px; right:15px; }
   #magnification .circle { width:30px; height:30px; }
@@ -339,27 +356,27 @@ dialog .heading h2 { font-size:23px; }
   #settings { width:213px; }
   #guide,.tools .circle { width:34px; height:34px; }
 }
-@media (max-width:412px) {
-  #clipActions #mp4 svg { display:none; }
-  #clipActions button { padding:0 8px; }
+@media (max-width:458px) {
+  #clipActions :is(#mp4,#gif) svg { display:none; }
+  #clipActions button { padding:0 7px; }
 }
-@media (max-width:379px) {
+@media (max-width:418px) {
   header:has(#clipActions:not([hidden])) .identity div { display:none; }
 }
 @media (max-height:620px) and (min-width:521px) and (max-width:930px) {
   #clipActions :is(#mp4,#gif) svg { display:none; }
   #modes:has(#playback:not([hidden])) {
-    left:calc(var(--edge) + 134px); right:calc(var(--edge) + 214px); margin-inline:auto; transform:none;
+    left:calc(var(--edge) + 134px); right:calc(var(--edge) + 256px); margin-inline:auto; transform:none;
   }
 }
-@media (max-height:620px) and (min-width:521px) and (max-width:779px) {
+@media (max-height:620px) and (min-width:521px) and (max-width:824px) {
   #app:has(#playback:not([hidden])) .identity div { display:none; }
   #modes:has(#playback:not([hidden])) { left:calc(var(--edge) + 37px); }
 }
-@media (min-width:931px) and (max-width:1010px) {
-  #modes:has(#playback:not([hidden])) #drag button { padding-inline:10px; }
-  #playback #loop { width:38px; }
-  #loop span { display:none; }
+@media (min-width:931px) and (max-width:1100px) {
+  #modes:has(#playback:not([hidden])) #drag button { padding-inline:8px; }
+  #playback #loop,#playback #replay { width:38px; }
+  #loop span,#replay span { display:none; }
 }
 @media (max-width:720px), (max-height:620px) and (max-width:930px) {
   #modes:has(#playback:not([hidden])) #drag button { width:38px; height:36px; padding:0; }
@@ -394,11 +411,19 @@ dialog .heading h2 { font-size:23px; }
   #app:has(#timeline:not([hidden])) #magnification { top:max(46%,calc(268px + env(safe-area-inset-top))); gap:12px; }
   #app:has(#timeline:not([hidden])) #ruler { height:clamp(90px,calc(100vh - 466px),122px); }
 }
-@media (min-width:521px) and (max-width:590px) and (max-height:620px) {
+@media (min-width:521px) and (max-width:655px) and (max-height:620px) {
   #app:has(#playback:not([hidden])) .identity { visibility:hidden; }
   #clipActions button { padding:0 7px; }
-  #modes:has(#playback:not([hidden])) { left:6px; right:calc(var(--edge) + 202px); }
+  #modes:has(#playback:not([hidden])) { left:6px; right:calc(var(--edge) + 244px); }
   #modes:has(#playback:not([hidden])) #drag button,#playback button,#playback #replay,#playback #loop { width:31px; }
+}
+@media (min-width:521px) and (max-width:565px) and (max-height:620px) {
+  header { right:6px; }
+  .tools:has(#clipActions:not([hidden])) { gap:4px; }
+  #clipActions button,#clipActions #annotate { padding:0 5px; letter-spacing:normal; }
+  #modes:has(#playback:not([hidden])) { right:216px; }
+  #modes:has(#playback:not([hidden])) #drag button,#playback button,#playback #replay,#playback #loop { width:30px; }
+  #playback #speed { width:48px; }
 }
 @media (prefers-reduced-motion:reduce) {
   #dive svg { animation:none; }

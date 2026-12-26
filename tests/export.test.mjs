@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {openClip,readClip} from '../src/clip.ts'
+import {annotate} from '../src/annotations.ts'
+import {fieldScale} from '../src/camera.ts'
 import {encodeSelection,exportPlan} from '../src/export.ts'
 import {rates} from '../src/playback.ts'
 import {STEP,stir} from '../src/sim.ts'
@@ -53,6 +55,88 @@ test('all five exports match the live optics and motion at the in-point, key mom
     assert.ok(check.next().done)
     assert.equal(p.position,start)
     assert.equal(alpha,p.startAlpha)
+  }
+})
+
+test('captions start on the marked frame, even before the rail is ready or between video samples',async()=>{
+  for(const [view,id,mark,label] of [['filtering',4,153,'截留'],['feeding',1,228,'捕获'],
+    ['division',2,504,'分离'],['climbing',5,298,'落爪'],['colony',3,462,'90°']]) {
+    const {playback:p}=await scene(view,id,mark-13,mark+11)
+    const before=structuredClone(p.moments)
+    const sample=count=>Array.from(p.selectionFrames(count,true),s=>s.caption)
+    const cold=sample(48)
+    assert.deepEqual(p.moments,before)
+    assert.notEqual(cold[25]?.label,label)
+    assert.equal(cold[26].label,label)
+    assert.equal(cold[26].frame,mark)
+    p.prepare(Infinity)
+    assert.deepEqual(sample(48),cold)
+    for(const speed of rates) for(const format of ['gif','mp4']) {
+      const {count}=exportPlan(format,24,speed,1280,720)
+      assert.equal(sample(count).findIndex(m=>m?.frame===mark),Math.ceil(count*13/24))
+    }
+    assert.ok(Array.from(p.selectionFrames(4)).every(s=>!s.caption))
+  }
+})
+
+test('trimming carries a current caption and a new stroke replaces predicted actions without stale subtitles',async()=>{
+  const {playback:p,camera,world}=await scene('filtering',4,65,221)
+  p.prepare(Infinity)
+  const captions=()=>Array.from(p.selectionFrames(156,true),s=>s.caption?.label)
+  const original=captions()
+  assert.equal(original[0],'引流')
+  assert.equal(original[153-65],'截留')
+  p.seek(73)
+  const prey=camera.follow.prey
+  stir(world,prey.x,prey.y,360,-147,123)
+  p.record()
+  const changed=captions()
+  assert.equal(changed[74-65],'脱离')
+  assert.ok(!changed.includes('截留'))
+  assert.equal(changed[193-65],'脱离')
+  assert.equal(changed[194-65],undefined)
+  p.prepare(Infinity)
+  assert.deepEqual(captions(),changed)
+  p.select(74,75)
+  assert.equal(p.selectionFrames(1,true).next().value.caption.label,'脱离')
+})
+
+test('the left edge of a rolling timeline keeps a still-active caption without restoring an expired marker',async()=>{
+  const url=new URL('https://example.org/?seed=26&view=filtering#clip=300-360&speed=0.1&rail=2400&tick=1&id=4')
+  const {playback:p}=await openClip(readClip(url),390,844)
+  assert.equal(p.start,300)
+  assert.ok(p.moments.every(m=>m.frame>=p.start))
+  const captions=Array.from(p.selectionFrames(60,true),s=>s.caption?.label)
+  assert.equal(captions[0],'吞咽')
+  assert.equal(captions[57],'入肠')
+  assert.equal(p.selectionFrames(1).next().value.caption,undefined)
+  p.replay()
+  p.select(0,1)
+  assert.equal(p.selectionFrames(1,true).next().value.caption,undefined)
+})
+
+test('name, scale and caption are independent, with the physical scale preserved after resizing',()=>{
+  const cue={label:'截留',description:'滤毛截住藻细胞'}
+  for(const [width,height,w,h] of [[1280,720,640,360],[390,844,878,1900],[1920,1080,252,142]]) {
+    for(const scale of [.6,4.71,18,31]) for(let flags=0;flags<8;flags++) {
+      const view={width,height,scale}
+      const texts=[],lines=[]
+      const ctx={
+        canvas:{width:w,height:h},save(){},restore(){},beginPath(){},stroke(){},fill(){},strokeText(){},
+        measureText:s=>({width:s.length*12}),fillText:s=>texts.push(s),
+        moveTo:x=>lines.push(x),lineTo:x=>lines.push(x),
+        roundRect(x,y,l,b){assert.ok(x>=0 && y>=0 && x+l<=w && y+b<=h)}
+      }
+      annotate(ctx,view,{name:flags&1?['水蚤','Daphnia']:undefined,scale:!!(flags&2),captions:!!(flags&4)},cue)
+      assert.equal(texts.includes('水蚤'),!!(flags&1))
+      assert.equal(texts.includes(fieldScale(view).label),!!(flags&2))
+      assert.equal(texts.includes(cue.description),!!(flags&4))
+      if(flags&2) {
+        const microns=(lines[2]-lines[0])*width/w/scale
+        assert.ok(Math.abs(microns-parseFloat(fieldScale(view).label))<1e-9)
+      } else assert.equal(lines.length,0)
+      if(!flags) assert.equal(texts.length,0)
+    }
   }
 })
 
