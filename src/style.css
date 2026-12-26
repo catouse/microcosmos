@@ -101,7 +101,7 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
 #settings button { width:27px; height:27px; border-radius:50%; }
 #settings button svg { width:16px; }
 #adjustValue { display:block; width:100%; margin:11px 0 7px; accent-color:var(--accent); }
-#detail { position:absolute; left:var(--edge); bottom:calc(var(--base) + 91px); text-shadow:0 2px 9px #02100e; }
+#detail { position:absolute; left:var(--edge); bottom:calc(var(--base) + 91px); text-shadow:0 1px 3px #02100e,0 2px 9px #02100e; }
 .heading { gap:13px; }
 .heading h2 { font:600 25px/1.4 var(--serif); letter-spacing:.09em; }
 .heading em { font:italic 15px/1.4 Georgia,serif; color:#f1fff1bf; }
@@ -223,7 +223,7 @@ dialog .heading h2 { font-size:23px; }
 @media (max-width:365px) {
   #dive { height:36px; padding:0 13px 0 18px; font-size:13px; }
   #feeding button { padding-inline:8px; }
-  #feed svg { display:none; }
+  #feed svg,#resume svg { display:none; }
   .heading em { font-size:12px; }
   .heading { gap:6px; }
   #modes { top:69px; }

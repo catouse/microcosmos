@@ -53,12 +53,32 @@ function diatom(g: Mesh, r: number, phase:number) {
 function strand(g: Mesh, t: number, n: number, seed: number) {
   const f = (x:number) => strandY(x,seed,t)
   const r0= 10.4+sin(seed)*2
+  const fine=smooth(1.27,4.6,g.px)
+  if(fine) {
+    // A thin, continuous mucilage sheath joins the individual cells.
+    const sheath:Knot[]=[]
+    for(let i=0;i<=2*n;i++) sheath.push([-20*i,f(-20*i),r0+.63])
+    g.loft(sheath,0xacde72,.57*fine,SHELL,3)
+  }
   for(let i=0;i<n;i++){
-    const x=-40*i, y=f(x), r=r0+1.1*sin(seed+i*2.44)
+    const x=-40*i, y=f(x), r=r0+.55*sin(seed+i*2.44)
     const x2=x-40,y2=f(x2),ym=f(x-20)
-    const knots:Knot[]=[[x,y,.35],[x-1.3,y,r*.85],[x-6,f(x-6),r],[x-20,ym,r*.98],[x2+4,y2,r],[x2+1,y2,r*.87],[x2,y2,.24]]
+    const knots:Knot[]=[[x,y,r*.9],[x-4,f(x-4),r*.99],[x-10,f(x-10),r],
+      [x-20,ym,r*.98],[x2+10,f(x2+10),r],[x2+4,f(x2+4),r*.99],[x2,y2,r*.9]]
     g.loft(knots,0x87c55c,.91,SHELL,2)
     g.ellipse(x-20,ym,20,r*.62,Math.atan2(y-y2,40),0x6c9a2f,.52,CHLOROPLAST)
+    if(fine){
+      const rand=random(seed*419+i)
+      const phi=Math.atan2(y-y2,40)
+      g.ellipse(x-20,ym,2.7,2.17,phi,0xb9cf4c,.78*fine,VACUOLE)
+      for(let j=0;j<22;j++){
+        const u=x-2-rand()*36,v=f(u)+r*(rand()-.5)*1.69
+        g.ellipse(u,v,.26+.71*rand(),.35+.26*rand(),phi+rand(),
+          j%3?0xc5e263:0x406719,.64*fine,j%4?CHLOROPLAST:VACUOLE)
+        if(j%5===0) g.hair(x-20,ym,u,ym,u,v,.139,mint,.63*fine,.65,5)
+      }
+      g.ellipse(x,y,1.77,r*.92,phi,0xe7efb4,.82*fine,VACUOLE)
+    }
     if(g.px*r > 3) {
       for(let j=0;j<12;j++) {
         const q=x-2.1-j*3.2
@@ -76,7 +96,8 @@ function strand(g: Mesh, t: number, n: number, seed: number) {
             0xa6c236,(.54+.23*sin(phi))*smooth(8,22,g.px*r),.83,4)
         }
       }
-      g.hair(x-1,y+r*.8,x+2,y,x-1,y-r*.8,.65,pearl,.78,.7)
+      const slope=(f(x+1)-f(x-1))*.5
+      g.hair(x-1-slope*r,y+r*.84,x+1.25,y,x-1+slope*r,y-r*.84,.57,pearl,.78,.7)
     }
   }
 }
@@ -102,10 +123,40 @@ export class Field {
           tone:tints[i%tints.length],kind:4,vx:0,vy:0,source:a})
       }
     }
+    for(const a of w.animals) if(a.species==='daphnia') {
+      for(let i=0;i<(a===w.animals[3]?138:51);i++){
+        const p=point(a,(rand()*206-127)*a.size,(rand()*131-173)*a.size)
+        this.motes.push({...p,z:a.z+(rand()-.5)*89,phase:rand()*TAU,r:.29+rand()**2*.72,
+          tone:tints[i%tints.length],kind:5,vx:0,vy:0,source:a})
+      }
+    }
   }
   private inflow(a:Animal) {
     const theta=this.drift()*TAU, r=Math.sqrt(this.drift())
     return point(a.anchor,(169+127*r*cos(theta))*a.size,111*r*sin(theta)*a.size)
+  }
+  // Suspended fines pass through the filter and leave behind the last limb.
+  // Near the ventral opening they are entrained by the moving carapace.
+  private branchialFlow(d:Mote,a:Animal,t:number,water:{x:number,y:number}) {
+    const p=a.previous, dx=(d.x-p.x)/a.size, dy=(d.y-p.y)/a.size
+    const u=dx*cos(p.a)+dy*sin(p.a),v=dy*cos(p.a)-dx*sin(p.a)
+    if(u< -152 || u>116 || v> -15 || v< -211) {
+      const q=point(a,(-74+162*this.drift())*a.size,-193*a.size)
+      d.x=q.x; d.y=q.y; d.z=q.z+(this.drift()-.5)*89
+      d.vx=d.vy=0
+      return
+    }
+    const capture=smooth(-198,-83,v),back=smooth(-110,-56,v)
+    const strength=(a.alarm?.16:1)*(.9+.23*sin(t*11.2-(68-u)*.038))
+    const flowX=-(11+73*back+u*.16)*strength
+    const flowY=(52-67*back+6*cos(u*.12+t*6.5))*strength
+    const at=point(a,u*a.size,v*a.size)
+    const follow=.35+.65*capture
+    water.x+=(at.x-d.x)/STEP*follow+(flowX*cos(a.a)-flowY*sin(a.a))*a.size
+    water.y+=(at.y-d.y)/STEP*follow+(flowX*sin(a.a)+flowY*cos(a.a))*a.size
+    d.z+=a.z-p.z
+    d.vx=water.x; d.vy=water.y
+    d.x+=d.vx*STEP; d.y+=d.vy*STEP
   }
 
   // Passive tracers have no feedback into the ecology and never consume a resource.
@@ -117,6 +168,11 @@ export class Field {
         speed:(79+7*sin(a.phase))*a.size*(1-a.contraction)**2})
     }
     for(const d of this.motes) {
+      if(d.source?.species==='daphnia') {
+        current(w,d.x,d.y,water)
+        this.branchialFlow(d,d.source,w.tick*STEP,water)
+        continue
+      }
       // Suspended matter crosses the focal slab over 40–80 seconds. Reuse
       // slots only beyond the two transparent boundaries, independently of zoom.
       if(d.source) {
@@ -163,12 +219,17 @@ export class Field {
     for (const d of this.motes) {
       if(!visible(d.x,d.y,d.r*3+22)) continue
       const b=sin(d.phase+ct)
-      const x=d.x-d.vx*(1-alpha)*STEP+(d.kind===4 ? .43*sin(d.phase+t*2.6) : 10*b+5*sin(d.phase*3+st+t*.3))
-      const y=d.y-d.vy*(1-alpha)*STEP+(d.kind===4 ? .39*cos(d.phase*3+t*2) : 12*cos(d.phase+st)+5*cos(d.phase*3+ct+t*.21))
+      const tracer=d.kind>=4
+      const x=d.x-d.vx*(1-alpha)*STEP+(tracer ? .43*sin(d.phase+t*2.6) : 10*b+5*sin(d.phase*3+st+t*.3))
+      const y=d.y-d.vy*(1-alpha)*STEP+(tracer ? .39*cos(d.phase*3+t*2) : 12*cos(d.phase+st)+5*cos(d.phase*3+ct+t*.21))
       const z=g.defocus(d.z-v.focus)
       if(overview && (d.r<2.1 || Math.abs(d.z)>105)) continue
-      const c=clamp(1-Math.abs(d.z-v.focus)*.0027,.17,1)*(d.source?1-smooth(48,80,Math.abs(d.z-d.source.z)):1)
-      const tracer=d.kind===4
+      let c=clamp(1-Math.abs(d.z-v.focus)*.0027,.17,1)*(d.source?1-smooth(48,80,Math.abs(d.z-d.source.z)):1)
+      if(d.source?.species==='daphnia'){
+        const a=d.source,dx=(d.x-a.x)/a.size,dy=(d.y-a.y)/a.size
+        const u=dx*cos(a.a)+dy*sin(a.a),q=dy*cos(a.a)-dx*sin(a.a)
+        c*=smooth(-152,-117,u)*(1-smooth(83,116,u))*smooth(-193,-148,q)*(1-smooth(-46,-15,q))
+      }
       g.transform(x,y,tracer?Math.atan2(d.vy,d.vx):d.phase+t*.072+b*.2,1,d.z-v.focus,c)
       if (d.kind===1) diatom(g,d.r,d.phase)
       else if(d.kind===2) {
@@ -199,7 +260,8 @@ export class Field {
       } else if(a.species==='tardigrade' && visible(h.x,h.y,476*a.size)) {
         for(let i=0;i<3;i++){
           const start=point(h,332*a.size,(-103-strandY(-332,a.id,0)-21*i)*a.size)
-          g.transform(start.x,start.y,h.a-.037*i,a.size*(1+.2*i),h.z-22-i*21-v.focus,.74-.11*i)
+          const z=i===0?h.z+4*a.size:h.z-24-i*16
+          g.transform(start.x,start.y,h.a-.037*i,a.size*(1+.2*i),z-v.focus,i?.66-.12*i:.91)
           strand(g,t,17,a.id+i*71)
         }
       }

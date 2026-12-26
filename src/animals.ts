@@ -1,6 +1,7 @@
-import {Mesh, VACUOLE, GLASS, PIGMENT, FLESH, SHELL, CHLOROPLAST, type Knot} from './mesh.ts'
-import {TAU, random, smooth, clawTarget, type Animal, type Pose} from './sim.ts'
-import {pearl, gold, amber, ice, granules} from './plankton.ts'
+import {Mesh, VACUOLE, GLASS, PIGMENT, FLESH, SHELL, CHLOROPLAST, BLOOM, type Knot} from './mesh.ts'
+import {TAU, random, smooth, clawTarget, interpolate, mealAge, daphniaGut, thoracicLimb, seta, TRANSIT,
+  type Animal, type Pose} from './sim.ts'
+import {pearl, gold, amber, ice, granules, alga, algaAngle} from './plankton.ts'
 
 const {sin,cos} = Math
 function antenna(g: Mesh, phase: number, front: boolean) {
@@ -43,8 +44,61 @@ function antenna(g: Mesh, phase: number, front: boolean) {
   }
 }
 
-export function daphnia(g: Mesh, a: Animal, p: Pose, t: number) {
+function filterComb(g:Mesh,i:number,t:number) {
+  const limb=thoracicLimb(i,t)
+  const {x,y,phase,dx,tipX,tipY}=limb
+  const fine=smooth(1.45,4.7,g.px)
+  const hinge=x-7+.38*dx
+  g.section(i===2?0:-4-2*Math.abs(i-2))
+  g.loft([[x+2,y+3,3],[x-5,y-13,9],[hinge,y-26,11],[x-8+dx,y-41,8],
+    [tipX-9,tipY+9,8],[tipX,tipY,1]],0xeec382,.87,SHELL)
+  for(let k=0;k<4;k++){
+    const u=k*2.9-4
+    g.hair(x+u,y,hinge+u-5,y-27,tipX-9+u,tipY+7,.81,gold,.42,.21,8)
+  }
+  g.ellipse(hinge,y-25,6.7,10.5,.21+.06*sin(phase),amber,.72,VACUOLE)
+  g.hair(tipX-15,tipY+16,tipX-4,tipY+5,tipX,tipY,1.28,pearl,.83,.28)
+  for(let j=0;j<18;j++){
+    const {x:u,y:v,bx,by,ex,ey}=seta(limb,j)
+    g.hair(u,v,bx,by,ex,ey,.48+.077*sin(4*j),j%3?0xffefcd:pearl,.74,.09,8)
+    if(!fine) continue
+    g.dot(u,v,.72,0xfde69d,.86*fine,VACUOLE)
+    // Slender setules bridge the spaces between adjacent filter hairs.
+    for(let k=1;k<9;k++){
+      const f=(k+.27*sin(3*j+k))/10,b=1-f
+      const sx=b*b*u+2*b*f*bx+f*f*ex, sy=b*b*v+2*b*f*by+f*f*ey
+      g.hair(sx,sy,sx-1.2,sy-.64,sx-2.87,sy-.21,.124,0xffebba,.68*fine,.18,2)
+    }
+  }
+}
+
+function filteredFood(g:Mesh,a:Animal,p:Pose,t:number,u:number,alpha:number) {
+  const c=a.prey
+  if(!c || !u) return
+  const at=interpolate(c.previous,c,alpha)
+  const dx=(at.x-p.x)/a.size,dy=(at.y-p.y)/a.size
+  const x=dx*cos(p.a)+dy*sin(p.a),y=dy*cos(p.a)-dx*sin(p.a)
+  const r=c.size/a.size, squash=smooth(.06,.35,u)*(1-smooth(.79,1.45,u))
+  const disperse=smooth(1.72,TRANSIT,u), fade=1-smooth(2.61,TRANSIT,u)
+  const turn=algaAngle(c.id,t)-p.a+.49*sin(3*u)
+  g.section()
+  g.inset(x,y,turn,1/a.size,smooth(0,.17,u)*(1-smooth(1.72,2.62,u)),()=>{
+    alga(g,c.size,c.id,true,true,.29*squash)
+  })
+  if(!disperse) return
+  const rand=random(c.id)
+  g.ellipse(x,y,2.5*r,2*r,0,0xa6f627,.37*fade,BLOOM)
+  for(let i=0;i<29;i++){
+    const phi=rand()*TAU+u*(rand()-.5)*1.8, f=r*Math.sqrt(rand())
+    const sx=x+cos(phi)*f*(.77+1.23*disperse), sy=y+sin(phi)*f*(.63+.51*disperse)
+    const radius=r*(.12+.14*rand())*(1-.42*disperse)
+    g.ellipse(sx,sy,radius*1.23,radius,phi,i%3?0xbdf516:0x8ad935,.97*fade*smooth(0,.46,disperse),CHLOROPLAST)
+  }
+}
+
+export function daphnia(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
   const rand=random(a.id+560)
+  const u=mealAge(a,alpha)
   const shell: Knot[]=[[-187,45,2],[-164,27,32],[-143,8,60],[-117,0,84],[-83,0,105],[-36,1,121],
     [11,5,124],[55,8,118],[87,14,102],[111,19,82],[122,28,49],[117,46,3]]
   // A keeled posterior carapace with a denticulate tail spine.
@@ -67,14 +121,29 @@ export function daphnia(g: Mesh, a: Animal, p: Pose, t: number) {
     granules(g,i+3,x,y,r*.9,r*.88,64,3.9,[0xa68250,0xd9b666,0xf8df80,0x8a6445],.84)
     g.dot(x+2,y-2,r*.41,0x997255,.74,VACUOLE)
   }
+  g.section(6)
+  const head:Knot[]=[[67,57,1],[91,45,34],[118,24,63],[152,15,79],[181,17,67],[207,23,45],[222,23,25],[228,19,1]]
+  g.loft(head,0xc8dcbd,.84,SHELL,7)
   g.section()
-  const gut: Knot[]=[[-114,-43,2],[-103,-44,9],[-84,-7,11],[-42,14,12],[6,27,13],[43,25,16],[81,8,12],[98,-19,9],[113,-44,4]]
-  g.loft(gut,0x879840,.97,FLESH,7)
-  g.loft(gut,0xf4ebc4,.94,GLASS,7)
+  const gut: Knot[]=[[-114,-43,2],[-103,-44,9],[-84,-7,11],[-42,14,12]]
+  for(const age of [2.8,2.17,1.75,1.38,1.04,.73,.41,0]) {
+    const q=daphniaGut(age), wave=u>0?Math.exp(-((age-u)**2)*16):0
+    const r=7.1+6.6*smooth(.66,1.84,age)+2.1*wave
+    gut.push([q.x,q.y,r+.42*cos(age*8-t*5.2)])
+  }
+  g.loft(gut,0x57632b,.95,FLESH,7)
   for(let i=1;i<gut.length-1;i++){
     const [x,y,r]=gut[i]
-    granules(g,i,x,y,r*.97,r*.62,19,3.8,[0x375a27,0x62602b,0xb7a549])
+    granules(g,i,x,y,r*.97,r*.62,19,2.71,[0x375a27,0x62602b,0xb7a549])
   }
+  const fine=smooth(.85,3.1,g.px)
+  if(fine) for(let i=0;i<37;i++){
+    const age=.07+i*.067, b=daphniaGut(age), next=daphniaGut(age+.01)
+    const phi=Math.atan2(next.y-b.y,next.x-b.x)
+    const r=7.4+5.7*smooth(.66,1.84,age)+.54*sin(i*1.48-t*7)
+    g.ellipse(b.x,b.y,r*.31,r,phi,i%3?0xffebb3:0x879444,.47*fine,VACUOLE)
+  }
+  g.loft(gut,0xf4ebc4,.94,GLASS,7)
   const systole=t*15.6, beat=Math.max(0,sin(systole))**2
   const pulse=beat*3.7
   g.ellipse(51,89,27-5*beat,15-pulse,-.19,0xe77b47,.73)
@@ -94,16 +163,22 @@ export function daphnia(g: Mesh, a: Animal, p: Pose, t: number) {
     const opacity=.9*smooth(0,.18,f)*(1-smooth(.83,1,f))
     g.ellipse(x,y,1.6+.49*cos(i*2),1.23,-f*.7, i%3===0?pearl:0xf0a36a,opacity)
   }
-  for(let i=0;i<5;i++) {
-    const x=68-i*26, y=3-i*5
-    const theta=t*12-i*.99, dx=sin(theta)*14
-    g.loft([[x,y,5],[x-9,y-22,12],[x-10+dx,y-42,9],[x+dx+4,y-56,3]],0xf4d999,.86,SHELL)
-    for(let j=0;j<18;j++){
-      const u=x+dx+4-j*.84,v=y-56+j*.95
-      g.hair(u,v,u-19+8*cos(theta),v-21,u-29+dx*1.4-j*.7,v-30+11*sin(j*.11),.72,0xffefcd,.74,.09,5)
-    }
-    g.ellipse(x-6+dx*.6,y-33,7.1,15.4,.4,amber,.6,VACUOLE)
+  g.section(-5)
+  g.loft([[-58,-65,1],[-17,-61,5],[33,-61,6.1],[74,-58,7],[108,-51,5.6]],0xcdad67,.77,SHELL,8)
+  for(let i=4;i>=0;i--) filterComb(g,i,t)
+  g.section()
+  // Anteriorly directed combs move retained particles along the ventral groove.
+  if(fine) for(let j=0;j<54;j++){
+    const x=-5+j*2.05, y=-68+13*(x/108)**2, beat=sin(11.2*t-j*.57)
+    g.hair(x,y,x+1,y+3.4,x+3.1+2.1*beat,y+5.25+.94*beat,.35,gold,.72*fine,.14)
+    g.ellipse(x,y,.93,.84,0,pearl,.6*fine,VACUOLE)
   }
+  const gape=smooth(3.98,4.57,a.filtering)*(1-smooth(.13,.42,u))
+  for(const side of [-1,1]){
+    const lip=side*(4.6+3.4*gape+1.1*cos(11.2*t))
+    g.loft([[94+side*8,-25,2],[104+side*6,-36,5],[108+lip,-49,4],[105+lip,-57,1]],gold,.93,SHELL)
+  }
+  filteredFood(g,a,p,t,u,alpha)
   g.loft([[-119,-17,2],[-93,-32,13],[-72,-47,9],[-87,-72,4],[-111,-84,1]],0xefd7b6,.87,SHELL)
   g.section(37)
   g.loft(shell,0xb2d4da,.87,GLASS,7)
@@ -116,8 +191,6 @@ export function daphnia(g: Mesh, a: Animal, p: Pose, t: number) {
     g.dot(-12+cos(b)*r*132,7+sin(b)*r*109,.5+rand()*1.54, i%3 ? pearl : gold,.22+.32*rand())
   }
   g.section(6)
-  const head:Knot[]=[[67,57,1],[91,45,34],[118,24,63],[152,15,79],[181,17,67],[207,23,45],[222,23,25],[228,19,1]]
-  g.loft(head,0xc8dcbd,.84,SHELL,7)
   granules(g,81,136,38,44,38,123,4.4,[gold,ice,amber,0x98acaf],.53)
   g.loft([[165,-30,11],[154,-48,15],[128,-61,10],[107,-59,2]],gold,.78,SHELL)
   g.hair(121,-54,108,-63,78,-66,1.6,pearl,.97)
@@ -150,12 +223,14 @@ function leg(g: Mesh, i: number, near: boolean, a: Animal, p: Pose, t: number) {
   const x=([-116,-52,11,83][i]+(near?0:-15))*k
   const y=near?-28:-20
   const claw=clawTarget(a,p,i,near,t)
-  const toe=claw.x-side*8, bottom=claw.y+9
   const flex=claw.lift/19, brace=p.contraction
+  const load=(1-smooth(0,3.8,claw.lift))*(.66+.34*brace)
+  const toe=claw.x-side*(7.8-2.3*flex), bottom=claw.y+10.2-2.3*load
   const knee=x*.59+toe*.41+side*(7+flex*6+3*brace)
   const mid=y+(bottom-y)*.44
   const fill=near ? 0xe4c093 : 0xa6a687
-  const low: Knot[]=[[x,y+16,6],[x,y,24+brace*2],[knee,mid,22+flex*2],[toe-3*side,bottom+11,16+brace*3],[toe,bottom,10],[toe+3*side,bottom-2,1]]
+  const low: Knot[]=[[x,y+16,6],[x,y,24+brace*2],[knee,mid,22+flex*2],[toe-3*side,bottom+11,16+brace*3],
+    [toe,bottom,10+1.6*load],[toe+3*side,bottom-2,1]]
   g.loft(low,fill,near?.41:.33,FLESH,5)
   for(const s of [-1,1]) {
     g.loft([[x+9*s,y+4,1],[knee+8*s,mid+5,4+brace*2+flex],[toe+4*s,bottom+6,2],[toe+2*s,bottom,1]],
@@ -163,16 +238,41 @@ function leg(g: Mesh, i: number, near: boolean, a: Animal, p: Pose, t: number) {
     g.hair(x+10*s,y+3,knee+s*11,mid-2,toe+s*4,bottom,.95,pearl,.65,.48,9)
   }
   granules(g,i+38,knee,mid,16,16,54,2.7,[gold,amber,0x90663d])
+  const fine=near?smooth(1,3.6,g.px):0
+  if(fine){
+    for(let j=-4;j<=4;j++){
+      const h=j*3.55, u=toe+2.33*j
+      g.hair(knee+h,mid+9,knee+h+side*(5*flex-3),mid-12,u,bottom+3,
+        .56,j%2?0x72482d:0xfdebc3,(.45+.21*cos(j*2.1))*fine,.19,9)
+      g.ellipse(u,bottom+3.1+1.4*cos(j*1.71),1.4,2.8-.72*load,-side*.3,0xe6c499,.75*fine,VACUOLE)
+    }
+    granules(g,117*i+55,toe,bottom+7,10,7,49,1.55,[0xc88343,0xffcf7d,pearl],.7*fine)
+  }
   g.loft(low,fill,near?.81:.61,SHELL,5)
-  const spread=1-.52*brace
-  for(let j=0;j<3;j++) {
-    const h=bottom+6+j*(4-flex)
-    g.hair(toe-14*side,h+2,toe,h-5+sin(i+j),toe+12*side,h+.6,1.18,0x6a4c29,.62,.36,8)
-    g.hair(toe-14*side,h+3.5,toe,h-3.2+sin(i+j),toe+10*side,h+1.4,.91,0xffe7bf,.78,.39,8)
-    const q=toe+(j-1)*6.9*spread
-    g.loft([[q,bottom+4,2.75],[q+side*4,bottom-5,2.26],[q+side*8,bottom-9,1.52],
-      [q+side*(13+flex),bottom-6,.9],[q+side*(13+2*flex-brace*2),bottom-2+brace,.06]],0xfaf2d7,.96,FLESH)
-    g.hair(q+side*4,bottom-5,q+side*10,bottom-6,q+side*8,bottom-.3,1.21,pearl,.92)
+  for(let j=0;j<4;j++) {
+    const h=bottom+5+j*(3.58-flex-.68*load)
+    const bend=sin(i+j)+2.9*flex+1.6*load, cx=toe+(knee-toe)*j*.1
+    g.hair(cx-14*side,h+2,cx,h-5+bend,cx+12*side,h+.6,.84,0x6a4c29,.68,.36,9)
+    g.hair(cx-14*side,h+3.2,cx,h-3.6+bend,cx+10*side,h+1.7,.65,0xffe7bf,.71,.39,9)
+  }
+  // Each double claw has a shorter secondary branch. Its contact face
+  // rolls into the filament tangent and the soft foot flattens under load.
+  const slope=claw.slope*(1-flex), span=5.3+1.15*flex-.62*brace
+  if(near && load) {
+    g.ellipse(claw.x,claw.y-1,13,2.37,slope,0x17280d,.54*load,BLOOM)
+    g.ellipse(claw.x,claw.y-.98,10,1.28,slope,0x26321c,.64*load,PIGMENT)
+  }
+  for(const j of [-1,1]){
+    const q=toe+j*span, tx=claw.x+j*span*cos(slope), ty=claw.y+j*span*sin(slope)-.54*load
+    const s=side*(1+.11*j), reach=5.9+2.8*flex-1.3*brace
+    const curve:Knot[]=[[q-1.6*s,bottom+4.6,1.5],[q,bottom+1,3.2],[q+3.1*s,ty+3.1,2.1],
+      [tx,ty,1.39],[tx+4.1*s,ty+1.7,.96],[tx+reach*s,ty+6.5+1.9*load,.06]]
+    g.loft(curve,0xb0793b,.99,FLESH,6)
+    g.loft(curve,0xfff6dd,.96,SHELL,6)
+    g.hair(q-1.8*s,bottom+3.8,q+2.55*s,ty-.02,tx+1.9*s,ty+.54,.72,pearl,.9,.24,8)
+    g.loft([[q+.8*s,bottom-1,1.49],[tx-1.4*s,ty+4,1.08],[tx+1.4*s,ty+4.67,.63],
+      [tx+(2.8+flex)*s,ty+8.7,.046]],0xf2deb2,.97,FLESH,5)
+    g.ellipse(q,bottom+1,3.32,1.72,-.41*s,pearl,.86,VACUOLE)
   }
 }
 
@@ -243,6 +343,6 @@ export function tardigrade(g: Mesh, a: Animal, p: Pose, t: number) {
     const s=rand()*1.4+.37
     g.ellipse(x,y,s*(1+.28*sin(v)),s*.73,v,i%3?0xffe7b7:0x765134,(.28+.4*rand())*(i<246?1:detail))
   }
-  g.section(18)
+  g.section(6)
   for(let i=0;i<4;i++) leg(g,i,true,a,p,t)
 }

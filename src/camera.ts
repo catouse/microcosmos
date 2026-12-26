@@ -1,4 +1,5 @@
-import { clamp, interpolate, mealAge, mix, mouth, point, pose, RADIUS, smooth, type Animal, type XY } from './sim.ts'
+import { clamp, clawTarget, daughterColony, daphniaGut, FILTER_REST, FILTER_RETRY, INGEST, STRAIN, TRANSIT,
+  STEP, interpolate, mealAge, mix, mouth, point, pose, RADIUS, smooth, type Animal, type XY } from './sim.ts'
 import type {View} from './optics.ts'
 
 export const MAX_ZOOM = 400
@@ -48,8 +49,9 @@ function aim(a: Animal, alpha:number, offset: XY) {
   if(a.daughter) {
     const weight=.5*(1-smooth(1.05,3.4,a.age))
     const second=pose(a.daughter,alpha)
-    at.x=mix(at.x,second.x,weight)
-    at.y=mix(at.y,second.y,weight)
+    at.x+=(second.x-p.x)*weight
+    at.y+=(second.y-p.y)*weight
+    at.z=mix(p.z,second.z,weight)
   }
   return at
 }
@@ -78,12 +80,95 @@ function mealFrame(a:Animal, alpha:number, v:View) {
     z:p.z,zoom:mix(zoom,wide,Math.max(release,.46*smooth(.08,.93,p.contraction)))}
 }
 
+function magnification(v:View,width:number,height:number) {
+  const landscape=v.height<=620 && v.width>520, narrow=v.width<=720 && !landscape
+  const w=v.width*(narrow?.76:.69)
+  const h=Math.max(130,v.height-(landscape?157:narrow?354:242))
+  return clamp(Math.min(w/width,h/height)/scaleAtOne(v.width,v.height),3.68,MAX_ZOOM)
+}
+
+function divisionFrame(a:Animal,alpha:number,v:View) {
+  const p=pose(a,alpha), s=a.size
+  const wide=framing(a,v.width,v.height)
+  if(a.daughter) {
+    const q=pose(a.daughter,alpha)
+    const release=smooth(1.75,3.38,a.age)
+    const weight=.5*(1-release)
+    const w=Math.abs(q.x-p.x)+s*(102+99*Math.abs(Math.cos(p.a)))
+    const h=Math.abs(q.y-p.y)+s*(102+99*Math.abs(Math.sin(p.a)))
+    return {x:mix(p.x,q.x,weight),y:mix(p.y,q.y,weight),z:mix(p.z,q.z,weight),
+      zoom:mix(magnification(v,w,h),wide,release)}
+  }
+  if(a.fissions && !a.division) return {...p,zoom:wide}
+  // Follow the separating nuclei and the furrow. Ease back before scission
+  // so both cells are visible at the instant two IDs begin swimming.
+  const d=a.division
+  const l=24+104*smooth(.18,.68,d)+115*smooth(.69,.98,d)
+  const pad=65+14*smooth(.41,.75,d)
+  const w=(l*Math.abs(Math.cos(p.a))+pad)*s, h=(l*Math.abs(Math.sin(p.a))+pad)*s
+  const center=point(p,-8*s*(1-smooth(0,.36,d)),4*s*(1-d))
+  return {...center,zoom:mix(wide,magnification(v,w,h),smooth(30.38,32.4,a.age))}
+}
+
+function filterFrame(a:Animal,alpha:number,v:View) {
+  const p=pose(a,alpha),s=a.size
+  // Include the upstream water between meals, before a new cell appears.
+  const chamber=point(p,-12*s,-91*s)
+  const resting=magnification(v,297*s,283*s)
+  if(!a.prey && a.rest<=FILTER_RETRY) return {...chamber,zoom:resting}
+  // Let the cell break down before pulling out to the next intake.
+  const end=daphniaGut(TRANSIT)
+  const cell=a.prey?interpolate(a.prey.previous,a.prey,alpha):point(p,end.x*s,end.y*s)
+  const u=a.prey?Math.max(0,a.filtering-(1-alpha)*STEP):INGEST
+  const age=a.prey?mealAge(a,alpha):TRANSIT+FILTER_REST-a.rest
+  const approach=smooth(.13,STRAIN+.07,u)
+  const bite=smooth(STRAIN+.35,INGEST,u)
+  const finish=smooth(TRANSIT-.12,TRANSIT+FILTER_REST-FILTER_RETRY,age)
+  const start=smooth(0,.9,u)
+  const weight=(.41*start+.49*approach+.1*bite)*(1-finish)
+  const w=(297-81*start-70*approach-49*bite)*s
+  const h=(283-98*start-84*approach-25*bite)*s
+  return {x:mix(chamber.x,cell.x,weight),y:mix(chamber.y,cell.y,weight),
+    z:mix(p.z,cell.z,.65),zoom:mix(magnification(v,w,h),resting,finish)}
+}
+
+function clawFrame(a:Animal,alpha:number,v:View) {
+  const p=pose(a,alpha),s=a.size
+  const claw=clawTarget(a,p,3,true,Math.max(0,a.age-(1-alpha)*STEP))
+  // Keep a patch of the substrate in frame. The claw lifts off it rather
+  // than dragging the camera up and down on every stride.
+  const lift=smooth(.29,.68,claw.phase)*(1-smooth(.87,1,claw.phase))
+  const cycle=p.phase-3*1.47
+  const tight=.5+.5*Math.cos(cycle*.5+.16)
+  // Widen once every four strides to show how the other feet bear the load.
+  const whole=(1-tight)**2*(.5+.5*Math.sin(.25*cycle))
+  const at=point(p,(claw.x-27+20*tight-63*whole)*s,(claw.y-.73*claw.lift+25-13*tight+19*whole)*s)
+  const w=(213-104*tight-9*lift+168*whole)*s, h=(142-76*tight-7*lift+102*whole)*s
+  return {...at,z:p.z+5*s,zoom:magnification(v,w,h)}
+}
+
+function closeFrame(a:Animal,alpha:number,v:View) {
+  switch(a.species) {
+    case 'rotifer':return mealFrame(a,alpha,v)
+    case 'paramecium':return divisionFrame(a,alpha,v)
+    case 'daphnia':return filterFrame(a,alpha,v)
+    case 'tardigrade':return clawFrame(a,alpha,v)
+    case 'volvox':{
+      const p=pose(a,alpha),s=a.size
+      const bud=daughterColony(p.phase,5)
+      const at=point(p,bud.x*s,bud.y*s)
+      return {...at,z:p.z+bud.z*s,zoom:magnification(v,49*s,36*s)}
+    }
+  }
+}
+
 export class Camera {
   view: View = {x:0,y:0,zoom:1,scale:1,width:1,height:1,axis:.45,focus:0,light:1}
   follow: Animal | null = null
-  feeding = false
+  closeup = false
   offset: XY = {x:0,y:0}
   focusOffset = 0
+  focusGoal = 0
   target = {x:0,y:0,zoom:1}
   flight: {from:XY & {zoom:number,focus:number},time:number,duration:number,pullback:number,same:boolean} | null = null
   private autoFit = false
@@ -93,6 +178,7 @@ export class Camera {
   private fieldAxis = .459
   resize(width:number,height:number) {
     const v=this.view
+    const resized=v.width!==width || v.height!==height
     v.width=width;v.height=height
     const compact = height<=620 && width>520
     const portrait = width<=720 && !compact
@@ -100,37 +186,46 @@ export class Camera {
     const radius=RADIUS*scaleAtOne(width,height)
     const reserved=compact?139:portrait?246:202
     this.surfaceAxis = clamp((height-reserved-.97*radius)/height,.324,this.fieldAxis)
+    if(this.follow && this.autoFit && resized) {
+      if(this.closeup && !this.flight) {
+        v.zoom=this.target.zoom=closeFrame(this.follow,this.lastAlpha,v).zoom
+        this.velocity.zoom=0
+      } else this.target.zoom=framing(this.follow,width,height)
+    }
     this.updateOptics()
-    if(this.follow && this.autoFit) this.target.zoom=framing(this.follow,width,height)
   }
   private updateOptics() {
     const v=this.view
     v.axis=mix(this.surfaceAxis,this.fieldAxis,smooth(1,2.35,v.zoom))
     v.scale=scaleAtOne(v.width,v.height)*v.zoom
   }
-  travel(to:'home'|'pond'|Animal, instant=false, feeding=false) {
+  travel(to:'home'|'pond'|Animal, instant=false, closeup=false) {
     const v=this.view
     const same=to===this.follow
     this.follow=typeof to==='object'?to:null
-    this.feeding=feeding && this.follow?.species==='rotifer'
+    this.closeup=closeup && !!this.follow
     this.velocity={x:0,y:0,zoom:0}
     this.autoFit=!!this.follow
     if(!same) this.focusOffset=0
     this.offset={x:0,y:0}
     const end=this.follow
-      ? this.feeding ? mealFrame(this.follow,this.lastAlpha,v) :
+      ? this.closeup ? closeFrame(this.follow,this.lastAlpha,v) :
         {...aim(this.follow,this.lastAlpha,this.offset),zoom:framing(this.follow,v.width,v.height)}
       : to==='pond' ? pondFrame(v.width,v.height) : {x:0,y:0,zoom:1}
     const {x,y,zoom}=end
     this.target={x,y,zoom}
-    const travel=Math.hypot(v.x-end.x,v.y-end.y)
+    this.flyFrom(v,instant,same)
+  }
+  flyFrom(v:View, instant=false, same=false) {
+    const {x,y,zoom}=this.target
+    const travel=Math.hypot(v.x-x,v.y-y)
     const pullback=Math.max(0,Math.log(Math.min(v.zoom,zoom)*travel*scaleAtOne(v.width,v.height)/v.width*1.25))
     const duration = .62+.37*Math.abs(Math.log(v.zoom/zoom))+.38*pullback
-    this.flight={from:{...v},time:0,duration:instant?.001:Math.min(2.12,duration),pullback,same}
+    this.flight={from:{...v},time:0,duration:instant?.001:Math.min(this.closeup?1.55:2.12,duration),pullback,same}
   }
   detach() {
     this.follow=null
-    this.feeding=false
+    this.closeup=false
     this.autoFit=false
     this.flight=null
     this.offset={x:0,y:0}
@@ -138,9 +233,10 @@ export class Camera {
     this.target={x:this.view.x,y:this.view.y,zoom:this.view.zoom}
   }
   // Manual zoom takes over from the current visual centre, including any lag.
-  private stopFeeding() {
-    if(!this.feeding || !this.follow) return
-    this.feeding=false
+  private stopCloseup() {
+    if(!this.closeup || !this.follow) return
+    this.closeup=false
+    this.autoFit=false
     const at=aim(this.follow,this.lastAlpha,this.offset)
     this.target={x:at.x,y:at.y,zoom:this.view.zoom}
     this.shift(this.view.x-at.x,this.view.y-at.y)
@@ -168,7 +264,7 @@ export class Camera {
     const v=this.view
     next=clamp(next,1,MAX_ZOOM)
     if (this.flight || (next<3.45 && this.follow)) this.detach()
-    this.stopFeeding()
+    this.stopCloseup()
     this.autoFit=false
     const before=this.target.zoom
     this.target.zoom=next
@@ -177,7 +273,7 @@ export class Camera {
   }
   pan(px:number,py:number,keepTracking=false) {
     if(this.flight || (this.follow && !keepTracking)) this.detach()
-    this.stopFeeding()
+    this.stopCloseup()
     const x=this.target.x, y=this.target.y
     this.shift(-px/this.view.scale,py/this.view.scale)
     this.view.x+=this.target.x-x
@@ -199,7 +295,7 @@ export class Camera {
     if(a) {
       if (this.autoFit && a.species==='paramecium') t.zoom=framing(a,v.width,v.height)
       const x=t.x, y=t.y
-      const close=this.feeding ? mealFrame(a,alpha,v) : null
+      const close=this.closeup ? closeFrame(a,alpha,v) : null
       const p=close || aim(a,alpha,this.offset)
       if(close) t.zoom=close.zoom
       t.x=p.x; t.y=p.y
@@ -207,6 +303,10 @@ export class Camera {
       this.bound()
       if(!this.flight && !close) { v.x+=t.x-x; v.y+=t.y-y }
     }
+    // A paused optical section must not keep settling towards a moving
+    // subject. Apply only changes from the focus control until the next step.
+    if(hold && a && !this.flight) v.focus+=focus-this.focusGoal
+    this.focusGoal=focus
     const f=this.flight
     if(f) {
       f.time+=dt
@@ -217,14 +317,15 @@ export class Camera {
       v.zoom=Math.max(1,Math.exp(mix(Math.log(f.from.zoom),Math.log(t.zoom),q)-f.pullback*s*s))
       v.focus=mix(f.from.focus,focus,q)
       if(q===1) this.flight=null
-    } else if(this.feeding) {
+    } else if(this.closeup) {
       if(!hold) {
-        const rate=a?.alarm && a.swallowed ? 23 : 14
+        const rate=a?.species==='rotifer' ? (a.alarm && a.swallowed ? 23:14) :
+          a?.species==='daphnia' && !a.prey ? 11 : a?.alarm ? 34:22
         this.ease('x',rate,dt)
         this.ease('y',rate,dt)
-        this.ease('zoom',a?.alarm ? 21 : 10,dt)
+        this.ease('zoom',a?.species==='daphnia'?8:a?.alarm?21:a?.species==='paramecium'?16:10,dt)
+        v.focus=mix(v.focus,focus,1-Math.exp(-dt*16))
       }
-      v.focus=mix(v.focus,focus,1-Math.exp(-dt*16))
     } else {
       const k=1-Math.exp(-dt*16)
       const lerp=(x:number,y:number) => Math.abs(x-y)<.00012 ? y : mix(x,y,k)
@@ -237,7 +338,7 @@ export class Camera {
       } else {
         v.x=lerp(v.x,t.x); v.y=lerp(v.y,t.y)
       }
-      v.focus=lerp(v.focus,focus)
+      if(!hold || !a) v.focus=lerp(v.focus,focus)
     }
     this.updateOptics()
   }

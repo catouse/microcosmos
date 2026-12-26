@@ -35,10 +35,13 @@ export interface Animal extends Pose {
   alarm: number
   escape: number
   division: number
+  fissions: number
+  pattern?: number
   daughter: Animal | null
   age: number
   meals: number
   prey: Cell | null
+  filtering: number
   swallowed: number
   entry: XY
   rest: number
@@ -55,7 +58,7 @@ export interface Cell extends Position {
   vy: number
 }
 export type Eddy = XY & { vx: number, vy: number, radius: number, birth: number }
-export type EventKind = 'draw' | 'contact' | 'interrupted' | 'digest' | 'graze' | 'split' | 'bud' | 'release'
+export type EventKind = 'draw' | 'strain' | 'contact' | 'interrupted' | 'digest' | 'graze' | 'split' | 'bud' | 'release'
 export type SimEvent = { tick: number, kind: EventKind, actor: number, cell: number }
 export type World = {
   tick: number
@@ -71,7 +74,8 @@ export type World = {
   consumed: number
   births: number
   supply: number
-  feedRequested: boolean
+  planktonSupply: number
+  feedRequested: boolean | Animal
 }
 
 export function interpolate(p: Position, q: Position, t: number): Position {
@@ -88,11 +92,21 @@ export function point(p: Pose, u: number, v: number) {
 }
 export const mouth = (p: Pose, size: number) => point(p, 111 * (1 - p.contraction * .49) * size, 0)
 export const mealAge = (a: Animal, alpha:number) => Math.max(0,a.swallowed-(1-alpha)*STEP)
+// The posterior lobe is visible before its daughter receives a simulation ID.
+export const rearPattern = (a:Animal) => 13+53*a.id+191*a.fissions
+
+export function daughterColony(phase:number,i:number) {
+  const phi=phase*.6, tilt=.55+.21*Math.cos(phi*.63)
+  const r=i===0 ? 13.5 : 6.5+4.1*(.5+.5*Math.cos(i*3.68))
+  const theta=i*TAU/5+phi*.32, span=31+2.6*Math.sin(i*19.89)
+  return i===0 ? {x:3,y:-2,z:-3,r} : {x:span*Math.cos(theta),
+    y:span*Math.sin(theta)*Math.cos(tilt),z:span*Math.sin(theta)*Math.sin(tilt),r}
+}
 
 function addAnimal(w: World, species: Species, x: number, y: number, z: number, a: number, size = 1) {
   const p = { x, y, z, a, phase: w.random() * TAU, contraction: 0 }
   const animal: Animal = { ...p, id: w.nextId++, species, size, previous: { ...p }, anchor: { ...p },
-    vx: 0, vy: 0, alarm: 0, escape: 0, division: 0, daughter: null, age: 0, meals: 0, prey: null, swallowed: 0, entry: {x:0,y:0}, rest: 0 }
+    vx: 0, vy: 0, alarm: 0, escape: 0, division: 0, fissions:0, daughter: null, age: 0, meals: 0, prey: null, filtering:0, swallowed: 0, entry: {x:0,y:0}, rest: 0 }
   w.animals.push(animal)
   return animal
 }
@@ -112,7 +126,7 @@ function record(w: World, kind: EventKind, actor: number, cell: number) {
 export function createWorld(seed = 26): World {
   const rand = random(seed)
   const w: World = { tick: 0, seed, random: rand, nextId: 1, cells: [], animals: [], eddies: [], events: [],
-    nutrients: 36, released: 0, consumed: 0, births: 0, supply: 0, feedRequested: false }
+    nutrients: 36, released: 0, consumed: 0, births: 0, supply: 0, planktonSupply:0, feedRequested: false }
   // The toe of the first rotifer is anchored to the end of a filament.
   addAnimal(w, 'rotifer', -38, -14, 0, .38)
   addAnimal(w, 'paramecium', 302, -188, 22, 2.88, 1.13)
@@ -252,20 +266,115 @@ function filter(w: World, animal: Animal, t: number) {
 // A slow incoming supply of green cells keeps the central filter feeder observable.
 // The feeding button is an explicit extra input, subject to the same currents and contact rule.
 function release(w: World, a: Animal) {
-  const p = point(a, 271 * a.size, (w.random() - .5) * 96 * a.size)
-  p.z += 33
-  const c = addCell(w, p, 9.8 + w.random() * 1.7)
+  const flea=a.species==='daphnia'
+  const p=flea ? point(a,(-48+21*Math.sin(w.tick*.041))*a.size,-163*a.size)
+    : point(a,271*a.size,(w.random()-.5)*96*a.size)
+  p.z+=flea?21:33
+  const c=addCell(w,p,flea?7.42*a.size:9.8+w.random()*1.7)
   c.arrival = w.tick
   w.released++
-  w.supply = 5.5
-  w.feedRequested = false
+  if(a===w.animals[3]) w.planktonSupply=5.6
+  if(a===w.animals[0]) w.supply=5.5
   record(w, 'release', a.id, c.id)
 }
 
+// Both the animal and the renderer use the same moving middle filter comb.
+// The mouth sits ahead of it, at the front end of the ventral food groove.
+export const STRAIN = 2.55, INGEST = 4.64, TRANSIT = 3.12
+export const FILTER_REST = 2.18, FILTER_RETRY = 1.54
+export function thoracicLimb(i:number,t:number) {
+  const x=68-i*26, y=3-i*5
+  const phase=t*11.2-i*.99, dx=Math.sin(phase)*8.8
+  return {x,y,phase,dx,tipX:x+dx+4,tipY:y-56+2.1*Math.cos(phase)}
+}
+export function seta(q:ReturnType<typeof thoracicLimb>,j:number) {
+  const bend=(j-8)**2*.061
+  const x=q.tipX-j*.84+.63*bend, y=q.tipY+j*.95+.3*bend
+  const lag=Math.cos(q.phase+j*.037)
+  return {x,y,bx:x-15+6*lag,by:y-21,
+    ex:x-26+q.dx*.57-j*.86+2.3*lag+bend+.74*Math.sin(j*2.34),
+    ey:y-32+11*Math.sin(j*.11)-3*lag+1.15*bend+.95*Math.cos(j*1.65)}
+}
+export function sieve(t:number) {
+  const q=seta(thoracicLimb(2,t),8)
+  const b=.71, a=1-b
+  return {x:a*a*q.x+2*a*b*q.bx+b*b*q.ex,y:a*a*q.y+2*a*b*q.by+b*b*q.ey}
+}
+export function daphniaGut(u:number) {
+  // Foregut bends around the anterior limb, then joins the midgut.
+  const lift=smooth(0,1.24,u), push=smooth(.84,TRANSIT,u)
+  return {x:108-18*lift-86*push+4*Math.sin(lift*Math.PI),
+    y:-51+50*lift+27*(1-(1-push)**3)+1.36*Math.sin(u*8)}
+}
+function strain(w:World,a:Animal,t:number) {
+  const s=a.size, comb=sieve(t)
+  if(!a.prey && !a.alarm && !a.rest) {
+    const cs=Math.cos(a.a),sn=Math.sin(a.a)
+    let distance=136
+    for(const c of w.cells) {
+      if(c.owner || c.bud || Math.abs(c.z-a.z)>35) continue
+      const dx=(c.x-a.x)/s,dy=(c.y-a.y)/s
+      const x=cs*dx+sn*dy,y=cs*dy-sn*dx
+      if(y>comb.y-7 || y< -200 || x< -106 || x>61) continue
+      const d=Math.hypot(x-comb.x,y-comb.y)
+      if(d<distance) {
+        distance=d; a.prey=c
+        a.entry.x=x; a.entry.y=y
+      }
+    }
+    if(a.prey) {
+      a.prey.owner=a.id
+      record(w,'draw',a.id,a.prey.id)
+    }
+  }
+  const cell=a.prey
+  if(!cell) return
+  if(a.swallowed) {
+    a.swallowed+=STEP
+    const gut=daphniaGut(a.swallowed)
+    const q=point(a,gut.x*s,gut.y*s)
+    cell.x=q.x;cell.y=q.y;cell.z=q.z
+    if(a.swallowed>TRANSIT) {
+      consume(w,a,cell)
+      a.prey=null
+      a.filtering=a.swallowed=0
+      a.rest=FILTER_REST
+    }
+    return
+  }
+  current(w,cell.x,cell.y,water)
+  if(a.alarm || Math.hypot(water.x,water.y)>76) {
+    cell.owner=0
+    cell.vx=water.x; cell.vy=water.y
+    record(w,'interrupted',a.id,cell.id)
+    a.prey=null; a.filtering=0; a.rest=FILTER_RETRY
+    return
+  }
+  const u=a.filtering+=STEP
+  const draw=smooth(0,STRAIN,u), follow=smooth(STRAIN-.41,STRAIN,u)
+  const lift=smooth(STRAIN+.21,STRAIN+.83,u)
+  const carry=smooth(STRAIN+.38,INGEST,u)
+  const fan=Math.sin(Math.PI*draw)
+  // Approach in the entrained water, pause on the beating setae, then
+  // transfer forward. A weak jet advects the cell before the bristles catch it.
+  const x=mix(a.entry.x,mix(-6,comb.x,follow),draw)+fan*(11+4*Math.sin(t*4.7))
+  const y=mix(a.entry.y,mix(-82,comb.y,follow),draw)+fan*Math.cos(t*4.7)*4
+  const q=point(a, s*mix(mix(x,9,lift),108,carry),
+    s*(mix(mix(y,-60,lift),-51,carry)-3.4*Math.sin(Math.PI*carry)))
+  const grip=.067+.933*smooth(STRAIN-.84,STRAIN,u)
+  cell.x=mix(cell.x+water.x*STEP,q.x,grip)
+  cell.y=mix(cell.y+water.y*STEP,q.y,grip)
+  cell.z=mix(cell.z,a.z,.06+.94*draw)
+  if(u>=STRAIN && u-STEP<STRAIN) record(w,'strain',a.id,cell.id)
+  if(u>=INGEST) {
+    a.swallowed=STEP
+    record(w,'contact',a.id,cell.id)
+  }
+}
+
 function forage(w: World, a: Animal) {
-  const daphnia = a.species === 'daphnia'
-  const snout = point(a, (daphnia ? 91 : 52) * a.size, (daphnia ? -64 : -11) * a.size)
-  let nearest = daphnia ? 95 ** 2 : 141 ** 2
+  const snout = point(a, 52*a.size,-11*a.size)
+  let nearest = 141 ** 2
   let food: Cell | null = null
   for (const c of w.cells) {
     if (c.owner || c.bud) continue
@@ -273,13 +382,13 @@ function forage(w: World, a: Animal) {
     if (d < nearest) {food = c; nearest = d}
   }
   if (!food) return 0
-  if (nearest < ((daphnia ? 20 : 11) * a.size + food.size) ** 2) {
+  if (nearest < (11 * a.size + food.size) ** 2) {
     consume(w, a, food)
     a.rest = 1.7
     return 0
   }
-  if (nearest < (daphnia ? 86 : 48) ** 2) {
-    const k = STEP * (daphnia ? 3.2 : 2.2)
+  if (nearest < 48 ** 2) {
+    const k = STEP * 2.2
     food.x += (snout.x - food.x) * k
     food.y += (snout.y - food.y) * k
     food.z += (snout.z - food.z) * k
@@ -302,13 +411,15 @@ export function clawTarget(a: Animal, p: Pose, i: number, near: boolean, t: numb
   const q = (p.phase-i*1.47)/TAU + (near?0:.5)
   const f = q-Math.floor(q), swing=smooth(.62,1,f)
   const stance = p.phase+(.31-f)*TAU
-  const x = mix(crawlDistance(a,stance),crawlDistance(a,stance+TAU),swing) +
-    [-148,-58,19,96][i] + (near ? 0 : -16)
-  const lift = Math.sin(Math.PI*swing)*19*(1-p.contraction)
+  const start=crawlDistance(a,stance), stride=crawlDistance(a,stance+TAU)-start
+  const x = start+stride*swing+[-148,-58,19,96][i]+(near?0:-16)
+  const reach=12+7*smooth(0,31,Math.abs(stride))
+  const lift = Math.sin(Math.PI*swing)*reach*(1-smooth(0,.85,p.contraction))
   const y = bedY(a,x,t) + 10.4 + Math.sin(a.id)*2 + lift
   const w = point(a.anchor, x*a.size, y*a.size)
   const dx = (w.x-p.x)/a.size, dy = (w.y-p.y)/a.size
-  return {x:dx*Math.cos(p.a)+dy*Math.sin(p.a), y:dy*Math.cos(p.a)-dx*Math.sin(p.a), lift}
+  const slope=a.anchor.a+Math.atan2(bedY(a,x+4,t)-bedY(a,x-4,t),8)-p.a
+  return {x:dx*Math.cos(p.a)+dy*Math.sin(p.a), y:dy*Math.cos(p.a)-dx*Math.sin(p.a), lift,phase:f,stride,slope}
 }
 
 function move(w: World, a: Animal, t: number) {
@@ -321,8 +432,15 @@ function move(w: World, a: Animal, t: number) {
   current(w, a.x, a.y, water)
   const fx = water.x, fy = water.y
   const push = Math.hypot(fx, fy)
-  if (push > 54) {
-    if (!a.alarm) a.escape = Math.atan2(fy, fx) + (a.id % 2 ? 1.1 : -1.1)
+  // A small jet in a close-up may hit only a distal appendage. Sense it
+  // there, but retain the water velocity at the centre for body drift.
+  if(w.eddies.length && push<=54 && (a.species==='tardigrade' || a.species==='daphnia')) {
+    const tip=a.species==='tardigrade'?clawTarget(a,a,3,true,t):sieve(t)
+    const at=a.prey && a.filtering>=STRAIN?a.prey:point(a,tip.x*a.size,tip.y*a.size)
+    current(w,at.x,at.y,water)
+  }
+  if (Math.hypot(water.x,water.y) > 54) {
+    if (!a.alarm) a.escape = Math.atan2(water.y, water.x) + (a.id % 2 ? 1.1 : -1.1)
     a.alarm = a.species === 'rotifer' ? 1.5 : 1.18
   }
   const panic = a.alarm > 0
@@ -345,7 +463,7 @@ function move(w: World, a: Animal, t: number) {
   }
   if (a.species === 'tardigrade') {
     a.contraction = mix(a.contraction, panic ? .92 : 0, .073)
-    a.phase += STEP * (1 - a.contraction) * 2.37
+    a.phase += STEP * (1 - smooth(0,.82,a.contraction)) * 2.37
     // Slow, uneven steps along its algal substrate. Feet stop when it braces.
     const x=crawlDistance(a,a.phase)
     const left=bedY(a,x-106,t), right=bedY(a,x+106,t)
@@ -364,7 +482,7 @@ function move(w: World, a: Animal, t: number) {
     a.vy = mix(a.vy, fy + 6 * depth + (h.y - a.y) * k, .094)
   } else {
     const flea = a.species === 'daphnia'
-    const turn = !panic && a.rest <= 0 && w.tick % 5 === a.id % 5 ? forage(w, a) : 0
+    const turn = !flea && !panic && a.rest <= 0 && w.tick % 5 === a.id % 5 ? forage(w, a) : 0
     const returnHome = smooth(flea ? 95 : 88, flea ? 245 : 198, range)
     const desired = panic ? a.escape : a.a + wave * .51 + .27 + turn * 2.7
     const delta = angleDelta(desired - a.a)
@@ -382,13 +500,19 @@ function move(w: World, a: Animal, t: number) {
       if (a.division || w.animals.length + w.animals.filter(b=>b.division>0).length < 46) a.division += STEP / 5.4
       if (a.division >= 1) {
         const offset = point(a, -71 * a.size, 0)
-        const daughter = addAnimal(w, 'paramecium', offset.x, offset.y, a.z, a.a + Math.PI, a.size * .78)
+        // Transverse fission preserves anterior/posterior polarity. The rear
+        // daughter initially coasts while the front one swims clear.
+        const daughter = addAnimal(w, 'paramecium', offset.x, offset.y, a.z, a.a, a.size * .78)
+        daughter.pattern=rearPattern(a)
+        daughter.phase=daughter.previous.phase=a.phase
+        daughter.vx=-Math.cos(a.a)*49*a.size
+        daughter.vy=-Math.sin(a.a)*49*a.size
         // Both interpolation origins inherit the prior lobes, not the old centroid.
         const back = point(p,-71*a.size,0), front=point(p,71*a.size,0)
         daughter.previous.x=back.x; daughter.previous.y=back.y
         a.previous.x=front.x; a.previous.y=front.y
         a.x += Math.cos(a.a) * 71 * a.size; a.y += Math.sin(a.a) * 71 * a.size
-        a.daughter=daughter
+        a.daughter=daughter; a.fissions++
         a.size *= .78
         a.age = 0; a.meals = 0; a.division = 0
         record(w, 'split', a.id, daughter.id)
@@ -405,9 +529,25 @@ function separate(w: World, a: Animal) {
   if (a.species !== 'paramecium' && a.species !== 'daphnia' && a.species !== 'volvox') return
   for (const b of w.animals) {
     if (a === b || Math.abs(a.z - b.z) > 54) continue
-    const min = (lengths[a.species] * a.size + lengths[b.species] * b.size) * .37
     const dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy
-    if (d2 >= min * min || d2 === 0) continue
+    if(!d2 || b.daughter===a) continue
+    if(a.daughter===b){
+      // Newly separated cells can turn into one another. Resolve contact
+      // once for the pair along the centre line, allowing side-by-side travel.
+      const d=Math.sqrt(d2), nx=dx/d, ny=dy/d
+      const extent=(cell:Animal)=>{
+        const c=Math.cos(cell.a),s=Math.sin(cell.a)
+        return cell.size*Math.hypot(91*(c*nx+s*ny),34*(c*ny-s*nx))
+      }
+      const overlap=extent(a)+extent(b)-d
+      if(overlap>0){
+        a.x+=nx*overlap*.5; a.y+=ny*overlap*.5
+        b.x-=nx*overlap*.5; b.y-=ny*overlap*.5
+      }
+      continue
+    }
+    const min = (lengths[a.species] * a.size + lengths[b.species] * b.size) * .37
+    if (d2 >= min * min) continue
     const d = Math.sqrt(d2)
     const k = Math.min(1.9, (min - d) * .095) / d
     a.x += dx * k; a.y += dy * k
@@ -451,11 +591,38 @@ export function step(w: World) {
   const t = ++w.tick * STEP
   while (w.eddies.length && (w.tick - w.eddies[0].birth) * STEP > 2) w.eddies.shift()
   w.supply -= STEP
-  const main = w.animals[0]
-  if (w.feedRequested || (w.supply <= 0 && main.rest <= 0 && !main.prey && main.alarm <= 0 && main.contraction < .075)) {
-    release(w, main)
-  }
+  w.planktonSupply-=STEP
+  const main=w.animals[0], flea=w.animals[3]
+  const request=w.feedRequested===true?main:w.feedRequested
+  if(main.species==='rotifer' && (request===main ||
+    (w.supply<=0 && !main.rest && !main.prey && !main.alarm && main.contraction<.075))) release(w,main)
+  if(flea?.species==='daphnia' && (request===flea ||
+    (w.planktonSupply<=0 && !flea.rest && !flea.prey && !flea.alarm))) release(w,flea)
+  if(request && request!==main && request!==flea) release(w,request)
+  w.feedRequested=false
   for (let i = w.cells.length - 1; i >= 0; i--) drift(w, w.cells[i], t)
   for (let i = w.animals.length - 1; i >= 0; i--) move(w, w.animals[i], t)
   for (const a of w.animals) separate(w, a)
+  for (const a of w.animals) if(a.species==='daphnia') strain(w,a,t)
+}
+
+// A reproducible, interactive observation of a well-fed specimen. Warm up
+// through ordinary meals, not by changing its age or setting a division flag.
+export function divisionSample(seed:number,id=2) {
+  const w=createWorld(seed)
+  const subject=w.animals.find(a=>a.species==='paramecium' && a.id===id) || w.animals[1]
+  // Isolate one ciliate with the plankton in its immediate surroundings.
+  // The live population stays untouched, including any other pending births.
+  w.animals=[subject]
+  w.cells=w.cells.filter(c=>distance2(c,subject)<470**2)
+  while(w.tick<29/STEP) {
+    if(w.tick>=19/STEP && w.tick%120===0 && !subject.rest && subject.meals<2) {
+      const p=point(subject,52*subject.size,-11*subject.size)
+      const c=addCell(w,p,4.5*subject.size)
+      w.released++
+      record(w,'release',subject.id,c.id)
+    }
+    step(w)
+  }
+  return {world:w,subject}
 }

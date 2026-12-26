@@ -101,7 +101,7 @@ test('manual takeover holds the pointer even during a moving close-up',()=>{
   for(let i=0;i<353;i++) { step(world); c.update(STEP,.6) }
   const p=toWorld(c.view,464,271)
   c.zoomTo(200,464,271)
-  assert.equal(c.feeding,false)
+  assert.equal(c.closeup,false)
   assert.equal(c.follow,a)
   for(let i=0;i<80;i++) {
     c.update(STEP,.6)

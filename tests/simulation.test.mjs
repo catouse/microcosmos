@@ -77,7 +77,7 @@ test('local currents affect drifting colonies, swimmers and crawling animals dif
 
 test('algae in the middle of division occupy a population slot before they separate', () => {
   const w = createWorld()
-  w.supply = Infinity
+  w.supply = w.planktonSupply = Infinity
   w.nutrients = 210
   for (const cell of w.cells) cell.age = 60
   let peak = 0

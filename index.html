@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#061b14">
-  <meta name="description" content="从荷叶上的一滴水出发，跟随团藻、草履虫、轮虫、水蚤和水熊虫，观察水流与取食。">
+  <meta name="description" content="从荷叶上的一滴水出发，跟拍草履虫分裂、轮虫取食、水蚤滤食、水熊虫攀爬和团藻子群体。">
   <title>微观宇宙 · Microcosmos</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
 </head>
@@ -46,9 +46,10 @@
     <section id="detail" hidden>
       <div class="heading"><h2></h2><em></em><button aria-label="退出跟拍" title="退出跟拍" id="leave"><i data-lucide="x"></i></button></div>
       <div class="activity"><span></span><output></output></div>
-      <div id="feeding" hidden>
-        <button id="closeup" class="glass" aria-pressed="false"><i data-lucide="scan-eye"></i>取食特写</button>
+      <div id="feeding">
+        <button id="closeup" class="glass" aria-pressed="false"><i data-lucide="scan-eye"></i><span>取食特写</span></button>
         <button id="feed" class="glass"><i data-lucide="circle-dot"></i>投放绿藻</button>
+        <button id="resume" class="glass" hidden><i data-lucide="rotate-ccw"></i>返回现场</button>
       </div>
     </section>
 
@@ -77,7 +78,8 @@
     <div class="heading"><h2 id="helpTitle">观察指南</h2><button id="close" class="circle" aria-label="关闭"><i data-lucide="x"></i></button></div>
     <div class="instructions">
       <div><i data-lucide="zoom-in"></i><div><strong>靠近水珠</strong><p>点击水滴进入。滚轮、双指捏合或右侧刻度可连续缩放。点底部「水滴」回到全景。</p></div></div>
-      <div><i data-lucide="scan-eye"></i><div><strong>跟拍生物</strong><p>点选生物或底部缩略图。选择「轮虫」后开启「取食特写」，跟着一颗绿藻从轮冠进入胃部。手动缩放可接管镜头。</p></div></div>
+      <div><i data-lucide="scan-eye"></i><div><strong>跟拍生物</strong><p>点选生物后开启特写，跟拍轮虫取食、水蚤滤食、水熊虫攀爬或团藻子群体。手动缩放可接管镜头。</p></div></div>
+      <div><i data-lucide="circle-dot"></i><div><strong>观察分裂</strong><p>草履虫的「分裂特写」从已摄食的样本开始。两个子体分开后可重看，点「返回现场」回到原来的水滴。</p></div></div>
       <div><i data-lucide="waves"></i><div><strong>扰动水流</strong><p>在藻细胞到达口部前快速划过，观察轮虫缩回。切换到「平移」或按住 Shift 拖动可移动视野。</p></div></div>
       <div><i data-lucide="focus"></i><div><strong>检查细节</strong><p>空格暂停或继续。暂停后点「下一帧」或按 → 逐帧观察，仍可缩放、平移和调焦。Esc 退出跟拍。</p></div></div>
     </div>

@@ -1,7 +1,8 @@
 import './style.css'
 import {createElement, createIcons, BookOpen, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
   ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, ZoomIn, ScanEye, Focus, StepForward, X} from 'lucide'
-import {createWorld, clamp, lengths, pose, RADIUS, step, STEP, stir, type Animal, type Species} from './sim.ts'
+import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, step, STEP, stir, STRAIN,
+  type Animal, type Species, type World} from './sim.ts'
 import {Camera, fieldScale, MAX_ZOOM, toWorld} from './camera.ts'
 import {microscope} from './optics.ts'
 import {Field, speciesDraw} from './field.ts'
@@ -17,18 +18,23 @@ const detail = $('#detail')
 const tooltip = $('#hoverName')
 const subjects = Array.from(document.querySelectorAll<HTMLButtonElement>('#subjects button'))
 const params = new URLSearchParams(location.search)
-const world = createWorld(Number(params.get('seed') || 26) || 26)
-const field = new Field(world)
-const camera = new Camera(), v = camera.view
+let world = createWorld(Number(params.get('seed') || 26) || 26)
+let field = new Field(world)
+let camera = new Camera(), v = camera.view
+let live: {world:World,field:Field,camera:Camera,animal:Animal,alpha:number,fraction:number} | null = null
 const labels = {
   volvox:['团藻','Volvox'], paramecium:['草履虫','Paramecium'], rotifer:['轮虫','Rotifera'],
   daphnia:['水蚤','Daphnia'], tardigrade:['水熊虫','Tardigrada']
+}
+const observations = {
+  rotifer:['feeding','取食特写'], paramecium:['division','分裂特写'], daphnia:['filtering','滤食特写'],
+  tardigrade:['climbing','攀爬特写'], volvox:['colony','子群体特写']
 }
 let display: ReturnType<typeof microscope>
 let paused = false, panMode=false, dirty=true, alpha=0, last=0, fraction=0
 let adjustMode: 'light'|'focus'|null = null
 let noticeTimer=0
-let lastMeal=-Infinity
+const lastMeal=new Map<number,number>()
 let frameQuality=1
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -73,8 +79,8 @@ function portraits() {
 
 function status(a:Animal) {
   if(a.alarm>0) return {
-    paramecium:a.alarm>.86?'反向划动，向后退避':'改变方向，避开水流',
-    daphnia:'加快划动触角，跳跃避让',
+    paramecium:a.division?'分裂暂停，避开水流':a.alarm>.86?'反向划动，向后退避':'改变方向，避开水流',
+    daphnia:a.swallowed?'跳跃避让，继续吞咽':'加快划动触角，跳跃避让',
     tardigrade:'收拢足肢，抓紧藻丝',
     rotifer:a.swallowed?'收缩身体，继续吞咽':'受水流惊扰，缩回轮冠',
     volvox:'随水流翻滚'
@@ -89,25 +95,92 @@ function status(a:Animal) {
       if(a.prey) return '纤毛将藻细胞卷向口部'
       if(a.rest>0 && a.meals) return '消化刚摄入的藻细胞'
       return '轮冠展开，滤食水中微粒'
-    case 'paramecium':return a.daughter?'分裂完成，两个子体分开':a.division?'胞体收窄，正在分裂':a.rest?'摄入藻细胞':'纤毛摆动，游动觅食'
-    case 'daphnia':return a.rest?'胸肢滤入藻细胞':Math.sin(a.phase)>.36?'触角后划，向前游动':'收回触角，缓慢滑行'
-    case 'tardigrade':return a.contraction>.32?'重新伸展足肢':'用足爪攀附藻丝'
-    case 'volvox':return '球形群体缓慢旋转'
+    case 'paramecium':
+      if(a.daughter) return '分裂完成，两个子体分开'
+      if(a.division>.8) return '分裂沟加深，胞质桥收窄'
+      if(a.division>.55) return '大核分开，腰部缢缩'
+      if(a.division>.29) return '大核中部收窄，新口沟形成'
+      if(a.division) return '胞体伸长，大核拉长'
+      if(live && a===world.animals[0] && !a.fissions) return '已摄食的样本，即将分裂'
+      return a.rest?'摄入藻细胞':'纤毛摆动，游动觅食'
+    case 'daphnia':
+      if(a.swallowed>1.26) return '藻细胞进入中肠'
+      if(a.swallowed) return '吞咽，藻细胞通过食道'
+      if(a.filtering>STRAIN+.61) return '食物沿腹侧食物沟移向口部'
+      if(a.filtering>=STRAIN) return '滤毛截住藻细胞'
+      if(a.prey) return '胸肢扇动，水流带入绿藻'
+      if(a.rest) return world.events.findLast(e=>e.actor===a.id && e.kind!=='release')?.kind==='graze'?
+        '消化刚摄入的藻细胞':'藻细胞随水流脱离'
+      return Math.sin(a.phase)>.36?'触角后划，向前游动':'收回触角，缓慢滑行'
+    case 'tardigrade':{
+      if(a.contraction>.32) return '重新伸展足肢'
+      if(!camera.closeup) return '用足爪攀附藻丝'
+      const {phase,stride}=clawTarget(a,pose(a,alpha),3,true,a.age)
+      if(phase>.82) return '前爪落下，钩住藻丝'
+      if(phase>.62) return stride<0?'抬起前足，向后探伸':'抬起前足，向前探伸'
+      return stride<0?'爪尖抓牢，身体后移':'爪尖抓牢，身体前移'
+    }
+    case 'volvox':return camera.closeup?'子群体随母群体转动':'球形群体缓慢旋转'
   }
 }
 
-function travel(to:'pond'|'home'|Animal,feeding=false) {
+function travel(to:'pond'|'home'|Animal,closeup=false) {
   closePanel()
-  camera.travel(to,reducedMotion.matches,feeding)
+  camera.travel(to,reducedMotion.matches,closeup)
   tooltip.hidden=true
   if(to==='home') setMode(false)
   dirty=true
 }
 
+function observeDivision(animal:Animal) {
+  if(!live) {
+    live={world,field,camera,animal,alpha,fraction}
+    camera=new Camera()
+    v=Object.assign(camera.view,v)
+    camera.resize(v.width,v.height)
+  }
+  const sample=divisionSample(world.seed,live.animal.id)
+  world=sample.world
+  field=new Field(world)
+  alpha=1; fraction=last=0
+  travel(sample.subject,true)
+}
+function restore() {
+  if(!live) return
+  const saved=live
+  world=saved.world; field=saved.field
+  alpha=saved.alpha; fraction=saved.fraction; last=0
+  live=null
+  return saved
+}
+function resume() {
+  const saved=restore()
+  if(!saved) return
+  // Deep links start at the surface. An observer already at the microscope
+  // returns to the original hand-picked focal plane, offset and magnification.
+  if(saved.camera.follow!==saved.animal) return travel(saved.animal)
+  closePanel()
+  const from=v
+  camera=saved.camera
+  v=camera.view
+  camera.resize(from.width,from.height)
+  if(!paused && !reducedMotion.matches) camera.flyFrom(from)
+  tooltip.hidden=true
+  dirty=true
+}
+function canReplay(a:Animal) {
+  return !!live && (a!==world.animals[0] || (a.fissions>0 && !a.daughter))
+}
+function leave() {
+  if(live) choose('pond')
+  else camera.detach()
+  dirty=true
+}
 function choose(key:string) {
-  if(key==='feeding') return travel(world.animals[0],true)
-  const a=world.animals.find(o=>o.species===key)
-  if(a) travel(a)
+  restore()
+  const a=world.animals.find(o=>o.species===key || observations[o.species][0]===key)
+  if(a && key==='division') observeDivision(a)
+  else if(a) travel(a,key!==a.species)
   else travel(key==='pond'?'pond':'home')
 }
 
@@ -142,10 +215,14 @@ function updateUI() {
     updateText($('#detail h2'),name)
     updateText($('#detail em'),latin)
     updateText($('.activity output'),status(follow))
-    $('#feeding').hidden=follow.id!==world.animals[0].id
     const closeup=button('closeup')
-    if(closeup.ariaPressed!==String(camera.feeding)) closeup.ariaPressed=String(camera.feeding)
-    button('feed').disabled=paused || world.tick-lastMeal<3*60
+    const repeat=canReplay(follow)
+    updateText($('#closeup span'),repeat?'重看分裂':observations[follow.species][1])
+    const active=String(camera.closeup && !repeat)
+    if(closeup.ariaPressed!==active) closeup.ariaPressed=active
+    button('resume').hidden=!live
+    button('feed').hidden=follow.species!=='rotifer' && follow.species!=='daphnia'
+    button('feed').disabled=paused || world.tick-(lastMeal.get(follow.id)??-Infinity)<3*60
   }
 }
 
@@ -166,7 +243,7 @@ function advance() {
 function nextFrame() {
   if(!paused || help.open || v.zoom<1.74) return
   advance()
-  if(camera.feeding && !camera.flight) camera.update(STEP,alpha)
+  if(camera.closeup && !camera.flight) camera.update(STEP,alpha)
   dirty=true
 }
 function setMode(pan:boolean) {
@@ -215,7 +292,7 @@ function hit(x:number,y:number):Animal|undefined {
     const p=pose(a,alpha),dx=at.x-p.x,dy=at.y-p.y
     const u=Math.cos(p.a)*dx+Math.sin(p.a)*dy, q=-Math.sin(p.a)*dx+Math.cos(p.a)*dy
     const length=lengths[a.species]*a.size
-    const rw=length*(a.species==='volvox'?.5:.54)*(1-.44*p.contraction)+6/v.scale
+    const rw=length*(a.species==='volvox'?.5:.54)*(1-.44*p.contraction)+51*a.division*a.size+6/v.scale
     const rh=length*({volvox:.5,paramecium:.19,daphnia:.31,tardigrade:.27,rotifer:.185}[a.species])+7/v.scale
     const d=(u/rw)**2+(q/rh)**2
     const value=d+Math.abs(p.z-v.focus)*.009
@@ -230,14 +307,14 @@ function clickField(x:number,y:number) {
   } else {
     const a=hit(x,y)
     if(a) travel(a)
-    else if(camera.follow) {camera.detach();dirty=true}
+    else if(camera.follow) leave()
   }
 }
 
 function zoomBy(factor:number, x?:number,y?:number) {
   const anchor = x!==undefined && y!==undefined ? toWorld(v,x,y) : null
   const centered = anchor && v.zoom<1.74 && Math.hypot(anchor.x,anchor.y)>RADIUS*.89
-  camera.zoomTo((camera.flight || camera.feeding?v.zoom:camera.target.zoom)*factor,centered?undefined:x,centered?undefined:y)
+  camera.zoomTo((camera.flight || camera.closeup?v.zoom:camera.target.zoom)*factor,centered?undefined:x,centered?undefined:y)
   dirty=true
   tooltip.hidden=true
 }
@@ -299,7 +376,7 @@ function pointerInput() {
     if(!dragged && Math.hypot(downX-x,downY-y)<4) return
     dragged=true
     if(panMode || e.shiftKey || e.buttons===2 || paused) {
-      camera.pan(dx,dy)
+      camera.pan(dx,dy,!!live)
       canvas.style.cursor='grabbing'
     } else {
       const count=Math.min(10,Math.ceil(Math.hypot(dx,dy)/19))
@@ -346,18 +423,24 @@ function controls() {
   button('focus').onclick=()=>showPanel('focus')
   button('reset').onclick=()=>{slider.value=adjustMode==='light'?'100':'0';adjust()}
   slider.oninput=adjust
-  button('closeup').onclick=()=>travel(world.animals[0],!camera.feeding)
+  button('closeup').onclick=()=>{
+    const a=camera.follow
+    if(!a) return
+    if(a.species==='paramecium' && (!live || canReplay(a))) observeDivision(a)
+    else travel(a,!camera.closeup)
+  }
+  button('resume').onclick=resume
   button('feed').onclick=()=>{
-    if(!paused) {
-      lastMeal=world.tick
-      world.feedRequested=true
+    if(!paused && camera.follow) {
+      lastMeal.set(camera.follow.id,world.tick)
+      world.feedRequested=camera.follow
       notify('已放入一颗绿藻')
     }
   }
   button('plus').onclick=()=>zoomBy(1.6)
   button('minus').onclick=()=>zoomBy(1/1.6)
   zoom.oninput=()=>{camera.zoomTo(MAX_ZOOM**(zoom.valueAsNumber/1000));dirty=true}
-  button('leave').onclick=()=>{camera.detach();dirty=true}
+  button('leave').onclick=leave
   const fullscreen=button('fullscreen')
   fullscreen.hidden=!document.fullscreenEnabled
   fullscreen.onclick=async()=>{
@@ -382,7 +465,7 @@ function controls() {
     if(e.ctrlKey||e.altKey||e.metaKey||help.open) return
     if(e.key==='Escape'){
       if(adjustMode) closePanel()
-      else if(camera.follow) {camera.detach();dirty=true}
+      else if(camera.follow) leave()
       else travel('home')
     }
     if(e.code==='Space' && !(e.target instanceof HTMLButtonElement)) {
@@ -393,7 +476,7 @@ function controls() {
     if(e.key==='ArrowRight' && paused) {e.preventDefault();nextFrame()}
     if(e.key==='=' || e.key==='+') zoomBy(1.4)
     if(e.key==='-') zoomBy(1/1.4)
-    if(e.key==='Home') travel('home')
+    if(e.key==='Home') choose('home')
   })
   window.addEventListener('resize',sizes)
   document.addEventListener('visibilitychange',()=>{last=0;dirty=true})
@@ -402,6 +485,7 @@ function controls() {
 
 let frames=0, windowStart=0
 function frame(now:number) {
+  if(live && !camera.follow) restore()
   const dt=last ? clamp((now-last)/1000,0,.16) : STEP
   last=now
   const freeze=paused || help.open
@@ -414,8 +498,8 @@ function frame(now:number) {
     alpha=fraction/STEP
   }
   const t=camera.target
-  const moving=camera.flight || (!camera.feeding && Math.abs(v.x-t.x)+Math.abs(v.y-t.y)+Math.abs(v.zoom-t.zoom)>.0002) ||
-    Math.abs(v.focus-camera.focusOffset-(camera.follow?pose(camera.follow,alpha).z:0))>.0002
+  const moving=camera.flight || (!camera.closeup &&
+    Math.abs(v.x-t.x)+Math.abs(v.y-t.y)+Math.abs(v.zoom-t.zoom)+(!camera.follow?Math.abs(v.focus-camera.focusGoal):0)>.0002)
   if(!freeze || moving || dirty) {
     camera.update(dt,alpha,freeze)
     const time=Math.max(0,world.tick-1+alpha)*STEP
