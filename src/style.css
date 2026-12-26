@@ -40,8 +40,9 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
   box-shadow:0 2px 9px rgba(0,10,9,.07);
 }
 .circle { display:flex; width:43px; height:43px; align-items:center; justify-content:center; border-radius:50%; }
-#guide { border-radius:30px; height:43px; font-size:14px; padding:0 18px; }
-#guide svg { width:18px; }
+#guide,#share { border-radius:30px; height:43px; font-size:14px; padding:0 18px; white-space:nowrap; }
+#guide svg,#share svg { width:18px; }
+#share { color:var(--accent); background:rgba(22,54,35,.82); border-color:#ccffa66b; }
 #play svg { width:18px; stroke-width:1.88; }
 #fullscreen svg { width:18px; height:18px; }
 #dive {
@@ -188,14 +189,22 @@ dialog {
 dialog::backdrop { background:#05160e73; backdrop-filter: blur(5px); }
 dialog .heading { justify-content:space-between; margin:0 -8px 22px 0; }
 dialog .heading h2 { font-size:23px; }
-#close { width:36px; height:36px; }
+#close,#linkDialog button { width:36px; height:36px; }
+#loading {
+  position:fixed; left:50%; top:50%; translate:-50% -50%; white-space:nowrap;
+  padding:12px 18px; border-radius:24px; font-size:14px; background:rgba(4,24,18,.9);
+}
+#linkDialog input {
+  width:100%; border:1px solid #d2ffa180; background:#09221d; border-radius:8px;
+  padding:10px; cursor:text; font:14px/1.5 var(--number);
+}
 .instructions,.instructions>div { display:flex; gap:17px; }
 .instructions { flex-direction:column; gap:20px; }
 .instructions svg { margin-top:2px; color:var(--accent); }
 .instructions strong { font-size:15px; font-weight:500; }
 .instructions p { font-size:14px; color:#d2e4d7cb; margin-top:4px; line-height:1.75; }
 @media(hover:hover) {
-  button.glass:hover:not(:disabled),#adjust button:hover .circle,#leave:hover,#close:hover,#reset:hover { background-color:rgba(232,255,238,.15); border-color:rgba(246,255,246,.59); }
+  button.glass:hover:not(:disabled),#adjust button:hover .circle,#leave:hover,dialog button:hover,#reset:hover { background-color:rgba(232,255,238,.15); border-color:rgba(246,255,246,.59); }
   #dive:hover { background-color:#112e1bc7; }
   #subjects button:hover .sample { transform:translateY(-4px); border-color:#edffd4; }
   #subjects button:hover,#adjust button:hover { color:#edffdb; }
@@ -207,6 +216,17 @@ dialog .heading h2 { font-size:23px; }
   #adjust { gap:10px; }
   #modes { top:92px; }
 }
+@media (min-width:721px) and (max-width:930px) and (min-height:621px) {
+  #modes:has(#playback:not([hidden])) { top:max(92px,calc(4.1vh + 55px)); }
+}
+@media (min-width:931px) and (max-width:1279px) {
+  .tools:has(#share:not([hidden])) #guide { width:43px; padding:0; }
+  .tools:has(#share:not([hidden])) #guide span { display:none; }
+}
+@media (min-width:931px) and (max-width:1120px) {
+  #share { width:43px; padding:0; }
+  #share span { display:none; }
+}
 @media (max-width:720px) and (min-height:621px), (max-width:520px) {
   :root { --base:calc(24px + env(safe-area-inset-bottom)); --edge:18px; --thumb:clamp(36px,10.9vw,52px); }
   header { top:calc(21px + env(safe-area-inset-top)); }
@@ -215,8 +235,8 @@ dialog .heading h2 { font-size:23px; }
   h1 { font-size:19px; }
   .identity span { margin-top:4px; font-size:7px; }
   .tools { gap:8px; }
-  .tools .circle,#guide { width:36px; height:36px; padding:0; }
-  #guide span { display:none; }
+  .tools .circle,#guide,#share { width:36px; height:36px; padding:0; }
+  #guide span,#share span { display:none; }
   #guide svg,#play svg,#fullscreen svg { width:16px; }
   #magnification { right:10px; gap:16px; top:45%; }
   #ruler { height:clamp(122px,21vh,206px); }
@@ -255,8 +275,8 @@ dialog .heading h2 { font-size:23px; }
   :root { --edge:21px; --base:15px; --thumb:38px; }
   header,#modes { top:16px; }
   #modes button { padding:5px 8px; }
-  #guide span { display:none; }
-  #guide,.tools .circle,#adjust .circle { width:34px; height:34px; padding:0; }
+  #guide span,#share span { display:none; }
+  #guide,#share,.tools .circle,#adjust .circle { width:34px; height:34px; padding:0; }
   #magnification { gap:13px; right:15px; }
   #magnification .circle { width:30px; height:30px; }
   #ruler { height:26vh; min-height:86px; }
@@ -273,6 +293,7 @@ dialog .heading h2 { font-size:23px; }
 }
 @media (max-width:640px) and (min-width:521px) and (max-height:620px) {
   :root { --thumb:35px; --edge:14px; }
+  #modes:has(#playback:not([hidden])) { left:min(50%,calc(100% - 299px)); }
   #subjects { gap:6px; }
   #adjust { gap:5px; }
   #adjust>button { min-width:35px; }
@@ -290,7 +311,7 @@ dialog .heading h2 { font-size:23px; }
   .heading { gap:6px; }
   #modes { top:calc(69px + env(safe-area-inset-top)); }
   #settings { width:213px; }
-  #guide,.tools .circle { width:34px; height:34px; }
+  #guide,#share,.tools .circle { width:34px; height:34px; }
 }
 @media (min-width:931px) and (max-width:1010px), (max-height:620px) and (min-width:801px) and (max-width:880px) {
   #modes:has(#playback:not([hidden])) #drag button { padding-inline:10px; }

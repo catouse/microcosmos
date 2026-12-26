@@ -1,18 +1,21 @@
 import './style.css'
 import {createElement, createIcons, BookOpen, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
-  ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, Repeat2, ZoomIn, ScanEye, Gauge, StepBack, StepForward, CornerUpLeft, X} from 'lucide'
+  ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, Repeat2, Link, ZoomIn, ScanEye, Gauge, StepBack, StepForward, CornerUpLeft, X} from 'lucide'
 import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, step, STEP, stir, STRAIN,
   type Animal, type Species, type World} from './sim.ts'
 import {Camera, fieldScale, MAX_ZOOM, toWorld} from './camera.ts'
 import {microscope} from './optics.ts'
 import {Field, speciesDraw} from './field.ts'
-import {Playback} from './playback.ts'
+import {Playback, Recording} from './playback.ts'
+import {clipLink, observations, openClip, readClip} from './clip.ts'
 import {bindTimeline} from './timeline.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const button = (id:string) => $<HTMLButtonElement>('#'+id)
 const canvas = $<HTMLCanvasElement>('#lens')
 const help = $<HTMLDialogElement>('#help')
+const linkDialog = $<HTMLDialogElement>('#linkDialog')
+const loading = button('loading')
 const zoom = $<HTMLInputElement>('#zoom')
 const slider = $<HTMLInputElement>('#adjustValue')
 const settings = $('#settings')
@@ -20,18 +23,16 @@ const detail = $('#detail')
 const tooltip = $('#hoverName')
 const subjects = Array.from(document.querySelectorAll<HTMLButtonElement>('#subjects button'))
 const params = new URLSearchParams(location.search)
-let world = createWorld(Number(params.get('seed') || 26) || 26)
+const seed=Number(params.get('seed'))
+let world = createWorld(Number.isFinite(seed) && seed ? seed : 26)
 let field = new Field(world)
+let recording=new Recording()
 let camera = new Camera(), v = camera.view
-let live: {world:World,field:Field,camera:Camera,animal:Animal,alpha:number} | null = null
+let live: {world:World,field:Field,camera:Camera,animal:Animal,alpha:number,recording:Recording} | null = null
 let playback:Playback|null=null
 const labels = {
   volvox:['团藻','Volvox'], paramecium:['草履虫','Paramecium'], rotifer:['轮虫','Rotifera'],
   daphnia:['水蚤','Daphnia'], tardigrade:['水熊虫','Tardigrada']
-}
-const observations = {
-  rotifer:['feeding','取食特写'], paramecium:['division','分裂特写'], daphnia:['filtering','滤食特写'],
-  tardigrade:['climbing','攀爬特写'], volvox:['colony','子群体特写']
 }
 let display: ReturnType<typeof microscope>
 let paused = false, panMode=false, dirty=true, alpha=0, last=0
@@ -131,7 +132,7 @@ function status(a:Animal) {
 function travel(to:'pond'|'home'|Animal,closeup=false) {
   closePanel()
   camera.travel(to,reducedMotion.matches,closeup)
-  setPlayback(camera.closeup?new Playback(world,field,camera,alpha):null)
+  setPlayback(camera.closeup?new Playback(world,field,camera,alpha,recording):null)
   tooltip.hidden=true
   if(to==='home') setMode(false)
   dirty=true
@@ -139,7 +140,7 @@ function travel(to:'pond'|'home'|Animal,closeup=false) {
 
 function observeDivision(animal:Animal) {
   if(!live) {
-    live={world,field,camera,animal,alpha}
+    live={world,field,camera,animal,alpha,recording}
     camera=new Camera()
     v=Object.assign(camera.view,v)
     camera.resize(v.width,v.height)
@@ -147,6 +148,7 @@ function observeDivision(animal:Animal) {
   const sample=divisionSample(world.seed,live.animal.id)
   world=sample.world
   field=new Field(world)
+  recording=new Recording()
   alpha=last=0
   travel(sample.subject,true)
 }
@@ -154,7 +156,7 @@ function restore() {
   if(!live) return
   const saved=live
   setPlayback(null)
-  world=saved.world; field=saved.field
+  world=saved.world; field=saved.field; recording=saved.recording
   alpha=saved.alpha; last=0
   live=null
   return saved
@@ -267,6 +269,7 @@ function changeSpeed() {
 function setPlayback(next:Playback|null) {
   if(playback===next) return
   const changed=!!playback!==!!next
+  playback?.finish()
   playback=next
   timeline.connect(next)
   showSpeed()
@@ -309,6 +312,30 @@ function toggleLoop() {
   const start=clamp(p.position-.8/STEP,p.start,p.end-length)
   p.select(start,start+length)
   jump(start,true)
+}
+async function shareClip() {
+  const clip=playback?.clip
+  if(!clip) return
+  let url:string
+  try {
+    url=clipLink(clip,location.href)
+  } catch {
+    notify('观察记录过长，无法生成片段链接')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(url)
+    notify('片段链接已复制')
+  } catch {
+    const input=$<HTMLInputElement>('#linkDialog input')
+    input.value=url
+    linkDialog.showModal()
+    input.select()
+  }
+}
+function recordInput() {
+  if(playback) playback.record()
+  else recording.record(world)
 }
 function advance() {
   step(world)
@@ -469,7 +496,7 @@ function pointerInput() {
         const force=clamp(21/v.scale,8,37)
         stir(world,at.x,at.y,dx*force,-dy*force,clamp(153/v.scale,88,590))
       }
-      playback?.record()
+      recordInput()
     }
     p.x=x;p.y=y
     dirty=true
@@ -484,7 +511,7 @@ function pointerInput() {
 }
 
 function controls() {
-  createIcons({icons:{BookOpen,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
+  createIcons({icons:{BookOpen,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,Link,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
   for(let i=0;i<=35;i++){
     const tick=document.createElement('i')
     tick.style.bottom=i/35*100+'%'
@@ -504,6 +531,7 @@ function controls() {
   button('advance').onclick=()=>singleFrame(1)
   button('replay').onclick=replay
   button('loop').onclick=toggleLoop
+  button('share').onclick=shareClip
   button('speed').onclick=changeSpeed
   button('stir').onclick=()=>setMode(false)
   button('move').onclick=()=>setMode(true)
@@ -521,7 +549,7 @@ function controls() {
   button('feed').onclick=()=>{
     if(!paused && camera.follow) {
       world.feedRequested=camera.follow
-      playback?.record()
+      recordInput()
       notify('已放入一颗绿藻')
     }
   }
@@ -550,7 +578,11 @@ function controls() {
     if(e.detail && document.activeElement instanceof HTMLButtonElement && !help.open) document.activeElement.blur()
   })
   window.addEventListener('keydown',e=>{
-    if(e.ctrlKey||e.altKey||e.metaKey||help.open) return
+    if(e.ctrlKey||e.altKey||e.metaKey||help.open||linkDialog.open) return
+    if($('#app').inert) {
+      if(e.key==='Escape') loading.click()
+      return
+    }
     if(e.key==='Escape'){
       if(adjustMode) closePanel()
       else if(camera.follow) leave()
@@ -574,6 +606,9 @@ function controls() {
     if(e.key==='Home') choose('home')
   })
   window.addEventListener('resize',sizes)
+  window.addEventListener('hashchange',e=>{
+    if(location.hash.startsWith('#clip=') || new URL(e.oldURL).hash.startsWith('#clip=')) location.reload()
+  })
   document.addEventListener('visibilitychange',()=>{last=frames=0;dirty=true})
   pointerInput()
 }
@@ -583,7 +618,7 @@ function frame(now:number) {
   if(live && !camera.follow) restore()
   const dt=last ? clamp((now-last)/1000,0,.16) : 0
   last=now
-  const freeze=paused || help.open
+  const freeze=paused || help.open || linkDialog.open
   if(freeze) frames=0
   else {
     alpha+=dt*(playback?.speed??1)/STEP
@@ -626,6 +661,48 @@ function frame(now:number) {
   requestAnimationFrame(frame)
 }
 
+async function loadClip() {
+  const c=readClip(new URL(location.href))
+  if(!c) {
+    notify('片段链接无效')
+    return false
+  }
+  let cancelled=false
+  const since=performance.now()
+  $('#app').inert=true
+  loading.onclick=()=>{cancelled=true}
+  try {
+    const scene=await openClip(c,v.width,v.height,async percent=>{
+      if(performance.now()-since>300) {
+        loading.hidden=false
+        loading.textContent='正在还原片段 '+percent+'% · 取消'
+      }
+      await new Promise(resolve=>setTimeout(resolve,0))
+      if(cancelled) throw Error('Cancelled')
+    })
+    if(c.species==='paramecium') {
+      const animal=world.animals.find(a=>a.id===c.id)!
+      live={world,field,camera,animal,alpha,recording}
+    }
+    world=scene.world
+    field=scene.field
+    camera=scene.camera
+    v=camera.view
+    recording=c.recording
+    alpha=c.alpha
+    setPlayback(scene.playback)
+    sizes()
+    return true
+  } catch {
+    notify(cancelled?'已取消还原':'片段链接无效')
+    return false
+  } finally {
+    loading.hidden=true
+    loading.onclick=null
+    $('#app').inert=false
+  }
+}
+
 async function start() {
   controls()
   const image=$<HTMLImageElement>('#lotus')
@@ -640,7 +717,8 @@ async function start() {
   canvas.addEventListener('webglcontextlost',e=>{ e.preventDefault() })
   canvas.addEventListener('webglcontextrestored',()=>{display=microscope(canvas,image);dirty=true})
   const entry=params.get('view')
-  if(entry) choose(entry)
+  const shared=location.hash.startsWith('#clip=') && await loadClip()
+  if(!shared && entry) choose(entry)
   requestAnimationFrame(frame)
 }
 start().catch(error=>{

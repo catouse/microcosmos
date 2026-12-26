@@ -1,6 +1,7 @@
 // Distances in micrometres, time in seconds. Simulation never reads the camera or frame rate.
 export const STEP = 1 / 60
 export const RADIUS = 2100
+export const MAX_EDDIES = 32
 export const TAU = Math.PI * 2
 export const lengths = { volvox: 112, paramecium: 184, rotifer: 280, daphnia: 490, tardigrade: 346 }
 export type Species = keyof typeof lengths
@@ -156,7 +157,7 @@ export function createWorld(seed = 26): World {
 export function stir(w: World, x: number, y: number, vx: number, vy: number, radius: number) {
   if (!Number.isFinite(x + y + vx + vy + radius) || Math.hypot(x,y) > RADIUS) return
   const limit = Math.min(1, 520 / Math.max(1, Math.hypot(vx, vy)))
-  if (w.eddies.length >= 32) w.eddies.shift()
+  if (w.eddies.length >= MAX_EDDIES) w.eddies.shift()
   w.eddies.push({x, y, vx: vx * limit, vy: vy * limit, radius: clamp(radius, 48, 670), birth: w.tick})
 }
 

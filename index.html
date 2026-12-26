@@ -19,6 +19,7 @@
         <div><h1>微观宇宙</h1><span>MICROCOSMOS</span></div>
       </div>
       <div class="tools">
+        <button id="share" class="glass" hidden title="复制片段链接" aria-label="分享片段"><i data-lucide="link"></i><span>分享片段</span></button>
         <button id="guide" class="glass" title="观察指南" aria-label="观察指南"><i data-lucide="book-open"></i><span>观察指南</span></button>
         <button id="play" class="circle glass" title="暂停（空格）" aria-label="暂停" aria-keyshortcuts="Space"><i data-lucide="pause"></i></button>
         <button id="fullscreen" class="circle glass" title="全屏" aria-label="全屏"><i data-lucide="maximize"></i></button>
@@ -96,13 +97,18 @@
     </div>
     <div id="notice" role="status" hidden></div>
   </main>
+  <button id="loading" class="glass" hidden></button>
+  <dialog id="linkDialog" aria-labelledby="linkTitle">
+    <form method="dialog" class="heading"><h2 id="linkTitle">手动复制片段链接</h2><button class="circle" aria-label="关闭"><i data-lucide="x"></i></button></form>
+    <input type="text" readonly aria-label="片段链接">
+  </dialog>
   <dialog id="help" aria-labelledby="helpTitle">
     <div class="heading"><h2 id="helpTitle">观察指南</h2><button id="close" class="circle" aria-label="关闭"><i data-lucide="x"></i></button></div>
     <div class="instructions">
       <div><i data-lucide="zoom-in"></i><div><strong>靠近水珠</strong><p>点击水滴进入。滚轮、双指捏合或右侧刻度可连续缩放。点底部「水滴」回到全景。</p></div></div>
       <div><i data-lucide="scan-eye"></i><div><strong>跟拍生物</strong><p>点选生物后开启特写，跟拍轮虫取食、水蚤滤食、水熊虫攀爬或团藻子群体。手动缩放可接管镜头。</p></div></div>
       <div><i data-lucide="gauge"></i><div><strong>慢放与回放</strong><p>特写时点速度或按 S 切换 1×、0.5×、0.25× 和 0.1×。点「回放」或按 R 从头重看，保留原来的划水和投藻。</p></div></div>
-      <div><i data-lucide="repeat-2"></i><div><strong>时间轴与循环</strong><p>拖动时间轴或点动作标记可停在对应画面。点「循环」或按 L 慢放片段，拖动两端调整范围。再次点击退出循环。也可按住 Shift 拖选片段。</p></div></div>
+      <div><i data-lucide="repeat-2"></i><div><strong>时间轴与循环</strong><p>拖动时间轴或点动作标记可停在对应画面。点「循环」或按 L 慢放片段，拖动两端调整范围。也可按住 Shift 拖选片段。点右上角「分享片段」复制链接，打开后按当前速度循环播放。</p></div></div>
       <div><i data-lucide="step-forward"></i><div><strong>逐帧观察</strong><p>空格暂停或继续。特写时按 ← 或 → 暂停并退回或前进 1/60 秒。暂停时仍可缩放、平移和调焦。Esc 退出跟拍。</p></div></div>
       <div><i data-lucide="circle-dot"></i><div><strong>观察分裂</strong><p>草履虫的「分裂特写」从已摄食的样本开始。点「返回现场」回到原来的水滴。</p></div></div>
       <div><i data-lucide="waves"></i><div><strong>扰动水流</strong><p>在藻细胞到达口部前快速划过，观察轮虫缩回。切换到「平移」或按住 Shift 拖动可移动视野。</p></div></div>

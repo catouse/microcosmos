@@ -1,12 +1,15 @@
-import {clamp, random, STEP, step, type Animal, type Eddy, type World} from './sim.ts'
+import {clamp, MAX_EDDIES, random, STEP, step, type Animal, type Eddy, type Species, type World} from './sim.ts'
 import {Camera} from './camera.ts'
 import {Field} from './field.ts'
 import {moment, type Moment} from './moments.ts'
 
-const rates=[1,.5,.25,.1]
+export const rates=[1,.5,.25,.1]
 const checkpointSteps=20
 const block=5/STEP
 const historyLimit=30/STEP
+export const initialSpan=(species:Species)=>(species==='tardigrade'?6:10)/STEP
+export const railStart=(end:number)=>Math.max(0,end-historyLimit-block)
+export const validRail=(species:Species,end:number)=>end>=initialSpan(species) && (end-initialSpan(species))%block===0
 // Millisecond frame times do not divide evenly by 1/60. Round only the
 // floating-point residue so contact and its displayed frame agree.
 const snap=(n:number)=>Math.abs(n-Math.round(n))<1e-9?Math.round(n):n
@@ -14,6 +17,32 @@ const snap=(n:number)=>Math.abs(n-Math.round(n))<1e-9?Math.round(n):n
 type Scene = {world:World,field:Field,camera:Camera}
 type Frame = ReturnType<typeof capture>
 type Segment = {start:number,end:number}
+
+// A close-up can begin after a swim through the pond. Keep user actions in
+// world time, outside the snapshots, so the same past can travel in a link.
+export class Recording {
+  readonly actions=new Map<number,{feed:number,jets:Eddy[]}>()
+  private last=-1
+
+  set(tick:number,feed:number,jets:Eddy[]) {
+    if(tick<this.last) for(const t of this.actions.keys()) if(t>tick) this.actions.delete(t)
+    this.last=tick
+    if(feed || jets.length) this.actions.set(tick,{feed,jets})
+    else this.actions.delete(tick)
+  }
+  record(w:World) {
+    const a=w.feedRequested===true?w.animals[0]:w.feedRequested
+    this.set(w.tick,a?a.id:0,w.eddies.filter(e=>e.birth===w.tick))
+  }
+  apply(w:World) {
+    const action=this.actions.get(w.tick)
+    if(!action) return
+    // The live scene may already contain this stroke. Replay only the jets
+    // born at this step, retaining the older currents still in the water.
+    w.eddies=w.eddies.filter(e=>e.birth!==w.tick).concat(action.jets).slice(-MAX_EDDIES)
+    w.feedRequested=action.feed!==0 && w.animals.find(a=>a.id===action.feed)!
+  }
+}
 
 function capture({world,field,camera}:Scene) {
   const {random,...state}=world
@@ -40,8 +69,7 @@ export class Playback {
   private recent=new Map<number,Frame>()
   private subjects=new Map<number,Animal>()
   private forwardPaths=new Map<number,Camera['path']>()
-  private inputs=new Map<number,{eddies:Eddy[],feed:boolean}>()
-  private lastInput=-1
+  readonly recording:Recording
   private prepared=0
   private rate=0
   private autoSlow=false
@@ -54,22 +82,35 @@ export class Playback {
   loop:Segment|null=null
   moments:Moment[]=[]
 
-  constructor(world:World,field:Field,camera:Camera,alpha:number) {
+  constructor(world:World,field:Field,camera:Camera,alpha:number,recording=new Recording()) {
     this.live={world,field,camera}
+    this.recording=recording
     this.first=capture(this.live)
     const a=camera.follow!
     this.id=a.id
     this.initialPhase=a.phase
-    this.end=this.span=(a.species==='tardigrade'?6:10)/STEP
+    this.end=this.span=initialSpan(a.species)
     this.startAlpha=alpha
   }
 
   get speed() { return rates[this.rate] }
+  private get origin() { return this.first.scene.state.tick }
+  get clip() {
+    if(!this.loop) return null
+    const {world,camera}=this.live
+    return {...this.loop,rail:this.end,speed:this.speed,automatic:this.autoSlow,
+      seed:world.seed,id:this.id,species:camera.follow!.species,tick:this.origin,alpha:this.startAlpha,
+      light:Math.round(camera.view.light*100),focus:camera.focusOffset,recording:this.recording}
+  }
+  finish() {
+    // Leaving from a rewound frame abandons the old future.
+    this.recording.record(this.live.world)
+  }
   cycleSpeed() {
     this.autoSlow=false
     this.rate=(this.rate+1)%rates.length
   }
-  get position() { return this.live.world.tick-this.first.scene.state.tick }
+  get position() { return this.live.world.tick-this.origin }
   get canBack() { return !!this.loop || this.position>this.start }
   elapsed(alpha:number) {
     return Math.max(0,(this.position+alpha-this.startAlpha)*STEP)
@@ -80,9 +121,7 @@ export class Playback {
     // A gesture replaces the future, including its predicted events and
     // particle motion. Several strokes on one tick share the final jet field.
     this.forwardPaths.clear()
-    if(at<this.lastInput) for(const t of this.inputs.keys()) if(t>at) this.inputs.delete(t)
-    this.lastInput=at
-    this.inputs.set(at,{eddies:w.eddies.slice(),feed:!!w.feedRequested})
+    this.recording.record(w)
     this.preview=null
     if(this.prepared>at) {
       for(let t=at+1;t<=this.prepared;t++) this.subjects.delete(t)
@@ -94,12 +133,8 @@ export class Playback {
 
   private simulate(scene:Scene) {
     const {world:w,field,camera}=scene
-    const frame=w.tick-this.first.scene.state.tick+1
-    const input=this.inputs.get(frame-1)
-    if(input) {
-      w.eddies=input.eddies.slice()
-      w.feedRequested=input.feed && camera.follow!
-    }
+    const frame=w.tick-this.origin+1
+    this.recording.apply(w)
     const a=camera.follow!, alarm=a.alarm>0
     step(w)
     field.advect(w)
@@ -156,21 +191,29 @@ export class Playback {
       const cached=t===this.start?first:this.recent.get(t)
       if(cached) cached.scene.path=structuredClone(lens.path)
       if(t===this.position) this.live.camera.path=structuredClone(lens.path)
-      if(preview && t===preview.world.tick-this.first.scene.state.tick)
+      if(preview && t===preview.world.tick-this.origin)
         preview.camera.path=structuredClone(lens.path)
     }
   }
 
   advance() {
     this.simulate(this.live)
-    if(this.position>this.end) {
-      this.end+=block
-      this.start=Math.max(0,this.end-historyLimit-block)
-      for(const t of this.recent.keys()) if(t<this.start) this.recent.delete(t)
-      for(const t of this.subjects.keys()) if(t<=this.start) this.subjects.delete(t)
-      for(const t of this.forwardPaths.keys()) if(t<this.start) this.forwardPaths.delete(t)
-      this.moments=this.moments.filter(m=>m.frame>=this.start)
-    }
+    if(this.position>this.end) this.setRail(this.end+block)
+  }
+  private setRail(end:number) {
+    this.end=end
+    this.start=railStart(end)
+    for(const t of this.recent.keys()) if(t<this.start) this.recent.delete(t)
+    for(const t of this.subjects.keys()) if(t<=this.start) this.subjects.delete(t)
+    for(const t of this.forwardPaths.keys()) if(t<this.start) this.forwardPaths.delete(t)
+    this.moments=this.moments.filter(m=>m.frame>=this.start)
+  }
+  openLoop({start,end,rail,speed,automatic}:Segment & {rail:number,speed:number,automatic:boolean}) {
+    this.setRail(rail)
+    this.select(start,end)
+    this.rate=rates.indexOf(speed)
+    this.autoSlow=automatic
+    this.seek(start)
   }
   seek(frame:number) {
     const target=clamp(Math.round(frame),this.start,this.end)
