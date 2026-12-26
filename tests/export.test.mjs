@@ -79,6 +79,28 @@ test('captions start on the marked frame, even before the rail is ready or betwe
   }
 })
 
+test('live captions follow fractional playback, reverse scrubbing and loop wrap on all five subjects',async()=>{
+  for(const [view,id,mark] of [['filtering',4,153],['feeding',1,228],['division',2,504],
+    ['climbing',5,298],['colony',3,462]]) {
+    const {playback:p}=await scene(view,id,mark-6,mark+6)
+    const frames=Array.from(p.selectionFrames(48,true),s=>s.caption)
+    assert.notEqual(frames[23]?.frame,mark)
+    assert.equal(frames[24].frame,mark)
+    let alpha=p.startAlpha
+    for(const frame of frames) {
+      assert.deepEqual(p.caption(alpha),frame)
+      alpha=p.move(alpha+.25)
+    }
+    assert.deepEqual(p.caption(alpha),frames[0])
+    alpha=p.move(alpha-1)
+    assert.deepEqual(p.caption(alpha),frames.at(-4))
+    for(const offset of [4,0,-1,-6,1]) {
+      p.seek(mark+offset)
+      assert.deepEqual(p.caption(p.startAlpha),frames[24+4*offset])
+    }
+  }
+})
+
 test('trimming carries a current caption and a new stroke replaces predicted actions without stale subtitles',async()=>{
   const {playback:p,camera,world}=await scene('filtering',4,65,221)
   p.prepare(Infinity)
@@ -97,6 +119,10 @@ test('trimming carries a current caption and a new stroke replaces predicted act
   assert.equal(changed[194-65],undefined)
   p.prepare(Infinity)
   assert.deepEqual(captions(),changed)
+  for(const frame of [74,153,194,193,73]) {
+    p.seek(frame)
+    assert.equal(p.caption(p.startAlpha)?.label,changed[frame-65])
+  }
   p.select(74,75)
   assert.equal(p.selectionFrames(1,true).next().value.caption.label,'脱离')
 })
@@ -109,10 +135,33 @@ test('the left edge of a rolling timeline keeps a still-active caption without r
   const captions=Array.from(p.selectionFrames(60,true),s=>s.caption?.label)
   assert.equal(captions[0],'吞咽')
   assert.equal(captions[57],'入肠')
+  assert.equal(p.caption(p.startAlpha).label,captions[0])
   assert.equal(p.selectionFrames(1).next().value.caption,undefined)
   p.replay()
   p.select(0,1)
+  assert.equal(p.caption(p.startAlpha),undefined)
   assert.equal(p.selectionFrames(1,true).next().value.caption,undefined)
+})
+
+test('preview clears the controls without changing export typography, horizontal placement or scale',()=>{
+  const view={width:390,height:844,scale:4.6}
+  const options={name:['水蚤','Daphnia'],scale:true,captions:true}
+  const cue={label:'截留',description:'滤毛截住藻细胞'}
+  const render=bounds=>{
+    const rows=[]
+    const ctx={
+      canvas:{width:780,height:1688},save(){},restore(){},beginPath(){},stroke(){},fill(){},strokeText(){},
+      measureText:s=>({width:s.length*38}),fillText(s,x,y){rows.push([s,this.font,x,y])},
+      moveTo(x,y){rows.push(['start','',x,y])},lineTo(x,y){rows.push(['end','',x,y])},
+      roundRect(x,y,w,h){rows.push(['bg',w,x,y],['base',h,x,y+h])}
+    }
+    annotate(ctx,view,options,cue,bounds)
+    return rows
+  }
+  const plain=render(), preview=render({top:202,bottom:645})
+  assert.deepEqual(preview.map(r=>r.slice(0,3)),plain.map(r=>r.slice(0,3)))
+  assert.ok(preview.every(r=>r[3]>=404 && r[3]<=1290))
+  assert.ok(plain[0][3]<404 && plain.at(-1)[3]>1290)
 })
 
 test('name, scale and caption are independent, with the physical scale preserved after resizing',()=>{

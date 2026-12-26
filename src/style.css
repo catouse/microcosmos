@@ -20,7 +20,8 @@ button:active:not(:disabled) { transform:scale(.94); }
 button:focus-visible,input:focus-visible { outline:2px solid var(--accent); outline-offset:5px; }
 button svg, svg.lucide { width:20px; height:20px; stroke-width:1.65; flex-shrink:0; }
 #app { position:relative; isolation:isolate; user-select:none; -webkit-user-select:none; }
-#lens,.shade { position:absolute; width:100%; height:100%; inset:0; }
+#lens,#annotationPreview,.shade { position:absolute; width:100%; height:100%; inset:0; }
+#annotationPreview { pointer-events:none; }
 #lens { touch-action:none; background:#071b15 var(--leaf,none) center 45% / cover; }
 .shade {
   pointer-events:none;
@@ -46,6 +47,7 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
   display:flex; align-items:center; height:43px; color:var(--accent); position:relative;
   background:rgba(22,54,35,.82); border-color:#ccffa66b; border-radius:24px;
 }
+#selectionActions { display:contents; }
 #clipActions button { height:100%; padding:0 11px; gap:7px; border-radius:24px; white-space:nowrap; }
 #clipActions #share { font-size:14px; }
 #clipActions button:not(#share) { position:relative; font:500 13px var(--number); }
@@ -55,16 +57,15 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
 #mp4:not([hidden]) + #gif svg { display:none; }
 #clipActions #annotate { font-family:inherit; padding-right:14px; }
 #annotate[aria-expanded=true] { background:#d5ffa31f; }
-#clipActions:has(:checked) #annotate { background:var(--accent); color:#133222; }
-#clipActions:has(:checked) #annotate::before { display:none; }
-#clipActions:has(#annotate[aria-expanded=true]) { z-index:2; }
+.tools:has(:checked) #annotate { background:var(--accent); color:#133222; }
+.tools:has(:checked) #annotate::before,#selectionActions[hidden] + #annotate::before { display:none; }
 #annotations {
-  position:absolute; top:calc(100% + 9px); right:0; min-width:158px;
-  border-radius:16px; background:rgba(5,27,21,.95); padding:6px; color:#f8fff3;
+  display:flex; position:absolute; top:calc(100% + 6px); right:0; z-index:2;
+  border-radius:22px; background:rgba(5,27,21,.95); padding:3px; color:#f8fff3;
 }
 #annotations label {
-  display:flex; align-items:center; gap:10px; padding:0 11px; min-height:40px; border-radius:10px;
-  cursor:pointer; font-size:14px; white-space:nowrap;
+  display:flex; align-items:center; gap:6px; padding:0 8px; min-height:34px; border-radius:17px;
+  cursor:pointer; font-size:13px; white-space:nowrap;
 }
 #annotations input { accent-color:var(--accent); margin:0; width:16px; height:16px; }
 #annotations label:has(:checked) { color:var(--accent); }
@@ -252,8 +253,8 @@ dialog .heading h2 { font-size:23px; }
   #modes:has(#playback:not([hidden])) { top:max(92px,calc(4.1vh + 55px)); }
 }
 @media (min-width:931px) and (max-width:1660px) {
-  #clipActions:not([hidden]) + #guide { width:43px; padding:0; }
-  #clipActions:not([hidden]) + #guide span { display:none; }
+  #clipActions:not([hidden]) ~ #guide { width:43px; padding:0; }
+  #clipActions:not([hidden]) ~ #guide span { display:none; }
 }
 @media (max-width:1499px), (max-height:620px) {
   #share span,#annotate svg { display:none; }
@@ -428,4 +429,54 @@ dialog .heading h2 { font-size:23px; }
 @media (prefers-reduced-motion:reduce) {
   #dive svg { animation:none; }
   * { transition-duration:0s !important; }
+}
+
+/* The preview takes over the specimen readouts. Leave the lens and its
+   pointer coordinates untouched, with the rail available for scrubbing. */
+#annotationPreview:not([hidden]) ~ :is(.shade,.scale),
+#annotationPreview:not([hidden]) ~ #detail :is(h2,em,.activity) { display:none; }
+#annotationPreview:not([hidden]) ~ #detail {
+  display:flex; align-items:center; gap:5px; bottom:calc(var(--base) + 16px);
+}
+#annotationPreview:not([hidden]) ~ #detail #feeding { position:static; margin:0; }
+#annotationPreview:not([hidden]) ~ #detail .heading { order:1; }
+#annotationPreview:not([hidden]) ~ #detail #leave { background:rgba(3,20,17,.58); }
+#app:has(#annotationPreview:not([hidden])) #magnification {
+  top:calc((var(--notes-top) + var(--notes-bottom)) / 2); gap:12px;
+}
+#app:has(#annotationPreview:not([hidden])) #ruler {
+  height:clamp(68px,calc(var(--notes-bottom) - var(--notes-top) - 100px - 20vh),26vh);
+}
+#annotationPreview:not([hidden]) ~ #notice { top:calc(var(--notes-top) - 36px); bottom:auto; }
+#annotationPreview:not([hidden]) ~ #adjust #settings {
+  position:fixed; left:50%; translate:-50% 0; bottom:var(--base);
+  width:clamp(240px,52vw,320px); padding:5px 15px;
+}
+#annotationPreview:not([hidden]) ~ #adjust #adjustValue { margin:4px 0 2px; }
+#annotationPreview:not([hidden]) ~ #subjects:has(~ #adjust #settings:not([hidden])) { visibility:hidden; }
+@media (max-width:1150px) and (min-width:721px), (max-width:1150px) and (min-width:521px) and (max-height:620px) {
+  #annotationPreview:not([hidden]) ~ #detail #feeding button {
+    width:31px; height:31px; padding:0; font-size:0; gap:0;
+  }
+  #annotationPreview:not([hidden]) ~ #detail #feeding { gap:4px; }
+}
+@media (max-height:480px), (max-width:720px) and (max-height:700px) {
+  #annotationPreview:not([hidden]) ~ #magnification #ruler { display:none; }
+}
+@media (max-height:360px) {
+  #annotationPreview:not([hidden]) ~ #magnification { flex-direction:row-reverse; }
+}
+@media (max-width:720px) and (min-height:621px), (max-width:520px) {
+  #annotationPreview:not([hidden]) ~ #detail { bottom:calc(var(--base) + var(--thumb) + 70px); }
+}
+@media (min-width:931px) and (max-width:1180px) {
+  #annotations label { font-size:12px; gap:4px; padding:0 4px; }
+}
+@media (max-width:930px) {
+  #annotations {
+    position:fixed; inset:auto auto calc(var(--base) + var(--thumb) / 2 - 8px) 50%;
+    translate:-50% 0; width:max-content;
+  }
+  #annotations label { min-height:40px; }
+  header:has(#annotations:not([hidden])) ~ #subjects { visibility:hidden; }
 }

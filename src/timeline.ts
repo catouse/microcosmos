@@ -11,7 +11,7 @@ export function bindTimeline(paused:()=>boolean, jump:(frame:number,play?:boolea
   const segment=document.getElementById('segment')!
   const hint=document.getElementById('preview')!
   const loop=document.getElementById('loop')!
-  const actions=document.getElementById('clipActions')!
+  const actions=document.getElementById('selectionActions')!
   const input=(id:string)=>document.getElementById(id) as HTMLInputElement
   const seek=input('seek'), left=input('loopStart'), right=input('loopEnd')
   const startGrip=left.parentElement, endGrip=right.parentElement

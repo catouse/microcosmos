@@ -6,12 +6,14 @@ export type Annotations={name?:readonly [string,string],scale:boolean,captions:b
 
 const sans='-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
 
-// Draw at the encoded resolution. The lens measures distances in CSS pixels,
-// which can differ from both the WebGL buffer and the final file.
-export function annotate(ctx:CanvasRenderingContext2D,view:View,options:Annotations,cue?:Moment) {
+// Scale the lens and optional preview bounds from CSS pixels to the drawing
+// surface. Exports use their own margins at the encoded resolution.
+export function annotate(ctx:CanvasRenderingContext2D,view:View,options:Annotations,cue?:Moment,
+  bounds?:{top:number,bottom:number}) {
   const {width:w,height:h}=ctx.canvas
   const size=Math.max(11,Math.min(w*.052,h*.042))
   const pad=Math.round(Math.min(w,h)*.045)
+  const top=bounds?bounds.top*h/view.height:pad
   const white='#f8fff5'
   ctx.save()
   ctx.lineJoin='round'
@@ -26,7 +28,7 @@ export function annotate(ctx:CanvasRenderingContext2D,view:View,options:Annotati
   if(options.name) {
     const [name,latin]=options.name
     ctx.font='600 '+size*1.16+'px '+sans
-    const y=pad+size*.82
+    const y=top+size*.82
     text(name,pad,y)
     const x=pad+ctx.measureText(name).width+size*.64
     ctx.font='italic '+size*.86+'px Georgia, serif'
@@ -35,10 +37,10 @@ export function annotate(ctx:CanvasRenderingContext2D,view:View,options:Annotati
   if(options.scale) {
     const scale=fieldScale(view)
     const length=scale.width*w/view.width
-    const x=w-pad,y=pad+size*1.48
+    const x=w-pad,y=top+size*1.48
     ctx.font='500 '+size*.82+'px Menlo, monospace'
     ctx.textAlign='right'
-    text(scale.label,x,pad+size*.46)
+    text(scale.label,x,top+size*.46)
     ctx.beginPath()
     ctx.moveTo(x-length,y-size*.34)
     ctx.lineTo(x-length,y)
@@ -52,7 +54,7 @@ export function annotate(ctx:CanvasRenderingContext2D,view:View,options:Annotati
   }
   if(options.captions && cue) {
     const {label,description}=cue
-    const y=h-pad-size
+    const y=(bounds?bounds.bottom*h/view.height:h-pad)-size
     ctx.textAlign='left'
     ctx.font='500 '+size+'px '+sans
     const width=ctx.measureText(description).width

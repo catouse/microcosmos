@@ -9,6 +9,8 @@ import {Field, speciesDraw} from './field.ts'
 import {Playback, Recording} from './playback.ts'
 import {clipLink, observations, openClip, readClip} from './clip.ts'
 import {encodeSelection, supportsVideo, type Format} from './export.ts'
+import {annotate} from './annotations.ts'
+import type {Moment} from './moments.ts'
 import {bindTimeline} from './timeline.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
@@ -18,6 +20,11 @@ const help = $<HTMLDialogElement>('#help')
 const linkDialog = $<HTMLDialogElement>('#linkDialog')
 const loading = button('loading')
 const annotations = $('#annotations')
+const preview = $<HTMLCanvasElement>('#annotationPreview')
+const withName = $<HTMLInputElement>('#withName')
+const withScale = $<HTMLInputElement>('#withScale')
+const withCaptions = $<HTMLInputElement>('#withCaptions')
+let previewState:{top:number,bottom:number,scale:number,cue?:Moment}|undefined
 let exporting:AbortController|null=null
 const zoom = $<HTMLInputElement>('#zoom')
 const slider = $<HTMLInputElement>('#adjustValue')
@@ -55,6 +62,7 @@ function notify(text:string) {
 
 function sizes() {
   if(exporting) return
+  previewState=undefined
   camera.resize(canvas.clientWidth,canvas.clientHeight)
   playback?.reframe()
   const ratio=Math.min(window.devicePixelRatio || 1,2.25,Math.sqrt(2640000/v.width/v.height))*frameQuality
@@ -243,6 +251,7 @@ function updateUI() {
     button('feed').hidden=follow.species!=='rotifer' && follow.species!=='daphnia'
     button('feed').disabled=paused || !!world.feedRequested || world.tick-(follow.lastFeed??-Infinity)<3*60
   }
+  previewAnnotations(scale.label)
 }
 
 function togglePlay() {
@@ -282,6 +291,7 @@ function setPlayback(next:Playback|null) {
   // Keep a single play button and a single step button across both layouts.
   const play=button('play'), advance=button('advance')
   $('#playback').hidden=!next
+  $('#clipActions').hidden=!next
   if(next) button('speed').before(play,advance)
   else {
     button('fullscreen').before(play)
@@ -344,16 +354,55 @@ function showAnnotations(open:boolean) {
   button('annotate').setAttribute('aria-expanded',String(open))
 }
 
+function annotationOptions() {
+  const name=withName.checked?labels[camera.follow!.species]:undefined
+  const scale=withScale.checked,captions=withCaptions.checked
+  return name || scale || captions?{name,scale,captions}:undefined
+}
+
+function previewAnnotations(distance:string) {
+  const options=playback && annotationOptions()
+  if(!options) {
+    if(!preview.hidden) {
+      preview.hidden=true
+      preview.width=0
+      previewState=undefined
+    }
+    return
+  }
+  const cue=options.captions?playback?.caption(alpha):undefined
+  const scale=options.scale?v.scale:0
+  // A still label or caption needs no painting between changes.
+  if(!dirty && previewState?.scale===scale && previewState.cue===cue) return
+  if(!previewState) {
+    preview.width=canvas.width
+    preview.height=canvas.height
+    preview.hidden=false
+    const top=$('#modes').getBoundingClientRect().bottom
+    const bottom=Math.min($('#subjects').getBoundingClientRect().top,$('#adjust').getBoundingClientRect().top)
+    // Reserve the scrub hint above the labels. Changing the drawing surface
+    // would move the tracking camera and also remap water gestures.
+    previewState={top:top+40,bottom:bottom-14,scale,cue}
+    const style=$('#app').style
+    style.setProperty('--notes-top',previewState.top+'px')
+    style.setProperty('--notes-bottom',previewState.bottom+'px')
+  } else {
+    previewState.scale=scale
+    previewState.cue=cue
+  }
+  const ctx=preview.getContext('2d')!
+  ctx.clearRect(0,0,preview.width,preview.height)
+  annotate(ctx,v,options,cue,previewState)
+  const label=['导出标注预览',options.name?.[0],options.scale && distance,cue?.description].filter(Boolean).join('，')
+  if(preview.ariaLabel!==label) preview.ariaLabel=label
+}
+
 async function saveClip(format:Format) {
   const p=playback
   if(!p?.loop || exporting) return
   const {start,end}=p.loop
   const name=labels[camera.follow!.species]
-  const options={
-    name:$<HTMLInputElement>('#withName').checked?name:undefined,
-    scale:$<HTMLInputElement>('#withScale').checked,
-    captions:$<HTMLInputElement>('#withCaptions').checked
-  }
+  const options=annotationOptions()
   const file='微观宇宙-'+name[0]+'-'+(start*STEP).toFixed(3)+'-'+(end*STEP).toFixed(3)+'s-'+p.speed+'x.'+format
   const job=exporting=new AbortController()
   const app=$('#app')
@@ -489,6 +538,7 @@ const pointers=new Map<number,{x:number,y:number}>()
 let dragged=false,multitouch=false,pinch=0,downX=0,downY=0
 let hoverX=0, hoverY=0, hovered:Animal|undefined
 function pointerInput() {
+  let dismissingAnnotations=false
   canvas.onwheel=(e)=>{
     e.preventDefault()
     const k=e.deltaMode===1?15:e.deltaMode===2?v.height:1
@@ -501,6 +551,7 @@ function pointerInput() {
     pointers.set(e.pointerId,{x:e.clientX,y:e.clientY})
     if(pointers.size===1) {
       downX=e.clientX; downY=e.clientY
+      dismissingAnnotations=!annotations.hidden
       dragged=false
       multitouch=false
     } else {
@@ -561,7 +612,7 @@ function pointerInput() {
   canvas.onpointerleave=()=>{tooltip.hidden=true}
   canvas.onpointerup=e=>{
     pointers.delete(e.pointerId)
-    if(e.button===0 && !dragged && !pointers.size) clickField(e.clientX,e.clientY)
+    if(e.button===0 && !dragged && !dismissingAnnotations && !pointers.size) clickField(e.clientX,e.clientY)
     canvas.style.cursor=paused||panMode?'grab':'default'
   }
   canvas.onpointercancel=e=>{pointers.delete(e.pointerId);dragged=true}
@@ -590,6 +641,7 @@ function controls() {
   button('loop').onclick=toggleLoop
   button('share').onclick=shareClip
   button('annotate').onclick=()=>showAnnotations(!!annotations.hidden)
+  annotations.onchange=()=>{dirty=true}
   button('gif').onclick=()=>saveClip('gif')
   button('mp4').onclick=()=>saveClip('mp4')
   supportsVideo().then(ok=>button('mp4').hidden=!ok)

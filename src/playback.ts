@@ -117,6 +117,16 @@ export class Playback {
     return Math.max(0,(this.position+alpha-this.startAlpha)*STEP)
   }
 
+  // Preview and export share the timeline clock. A clip can start partway
+  // through a simulation tick or a previous caption.
+  private captionAt(frame:number,cues:Moment[]) {
+    const cue=cues.findLast(m=>m.frame<=frame)??this.leadingCue
+    return cue && (frame-cue.frame)*STEP<2?cue:undefined
+  }
+  caption(alpha:number) {
+    return this.captionAt(snap(this.position+alpha-this.startAlpha),this.moments)
+  }
+
   record() {
     const w=this.live.world, at=this.position
     // A gesture replaces the future, including its predicted events and
@@ -181,7 +191,6 @@ export class Playback {
     // The rail may still be warming up. Collect new cues on the private
     // simulation, including those between two output frames.
     const cues=captions?this.moments.slice():undefined
-    if(this.leadingCue) cues?.unshift(this.leadingCue)
     for(let i=0;i<count;i++) {
       const elapsed=(end-start)*i/count
       const offset=snap(this.startAlpha+elapsed)
@@ -192,10 +201,7 @@ export class Playback {
       }
       const alpha=offset%1
       scene.camera.update(0,alpha)
-      // Use the same clock as the rail, independent of interpolation phase.
-      const frame=start+elapsed
-      const cue=cues?.findLast(m=>m.frame<=frame)
-      const caption=cue && (frame-cue.frame)*STEP<2?cue:undefined
+      const caption=cues && this.captionAt(start+elapsed,cues)
       yield {...scene,alpha,caption}
     }
   }
