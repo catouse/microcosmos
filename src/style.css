@@ -125,10 +125,59 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
 #playback #play svg { fill:currentColor; width:16px; height:16px; }
 #playback #speed { width:82px; font:500 13px var(--number); letter-spacing:0; }
 #playback .slow { color:var(--accent); }
-#playback #replay { width:78px; }
+#playback #replay,#playback #loop { width:78px; }
 #playback #advance span { display:none; }
 #drag:has(#timecode:not([hidden])) button { visibility:hidden; }
 #timecode { position:absolute; width:100%; text-align:center; font:500 13px var(--number); color:var(--accent); }
+#modes:has(#playback:not([hidden])) {
+  display:grid; grid-template-columns:auto auto; border-radius:23px;
+  background:rgba(3,20,17,.71);
+}
+#timeline { grid-column:1 / -1; margin:2px 16px 0; }
+#rail { position:relative; height:37px; --line:11px; touch-action:none; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+#rail::before,#rail::after {
+  position:absolute; bottom:1px; font:10px/15px var(--number); color:#e2f3e39e; pointer-events:none;
+}
+#rail::before { content:attr(data-start); left:-6px; }
+#rail::after { content:attr(data-end); right:-6px; }
+.track,.needle,#segment { position:absolute; top:var(--line); translate:0 -50%; pointer-events:none; }
+.track {
+  inset-inline:0; border-radius:3px; height:3px;
+  background:linear-gradient(to right,var(--accent) var(--at),#e1f5e54d var(--at));
+}
+.needle {
+  left:var(--at); width:11px; height:11px; translate:-50% -50%; border-radius:50%;
+  background:#f6fff1; box-shadow:0 0 0 2px #193023,0 0 7px #b4ff8b55;
+}
+/* Ranges keep native keyboard & screen-reader controls. A single pointer
+   capture on the rail handles touch, even when a grip crosses the finger. */
+#rail input { position:absolute; inset:0; margin:0; opacity:0; width:100%; height:100%; pointer-events:none; }
+#rail:has(#seek:focus-visible) .needle,.grip:has(:focus-visible)::before { outline:2px solid white; outline-offset:3px; }
+#modes #marks button {
+  position:absolute; top:0; bottom:0; translate:-50% 0; min-width:26px; padding:17px 0 0;
+  font-size:11px; line-height:15px; color:#e6f3e9d9; letter-spacing:0; touch-action:none; border-radius:6px;
+}
+#marks button::before {
+  content:""; position:absolute; top:var(--line); translate:0 -50%; width:7px; height:7px; rotate:45deg;
+  border-radius:1px; background:#d5ffa3; box-shadow:0 0 0 1.5px #10291f;
+}
+#modes #marks button[aria-current=true] { color:var(--accent); font-weight:600; }
+#rail:has(#segment:not([hidden])) .track { background:#e1f5e54d; }
+#segment { height:13px; background:#c5ff8c3d; }
+#segment::before { content:""; position:absolute; inset:5px 0; background:var(--accent); }
+.grip { position:absolute; width:24px; height:24px; top:50%; translate:0 -50%; pointer-events:auto; cursor:ew-resize; }
+.grip:first-child { right:100%; }
+.grip:last-child { left:100%; }
+.grip::before {
+  content:""; position:absolute; inset:2px 0 2px auto; width:10px; border-radius:4px 0 0 4px;
+  background:linear-gradient(#234226,#234226) center/2px 9px no-repeat var(--accent);
+  box-shadow:0 0 0 1px #0b261db3;
+}
+.grip:last-child::before { inset-inline:0 auto; border-radius:0 4px 4px 0; }
+#preview {
+  position:absolute; top:calc(100% + 10px); translate:-50% 0; pointer-events:none; border-radius:15px;
+  padding:6px 11px; background:rgba(4,24,18,.92); box-shadow:0 1px 6px #00160e44; font:12px/1.4 var(--number);
+}
 #notice,#hoverName { position:absolute; pointer-events:none; font-size:13px; padding:8px 14px; border-radius:20px; white-space:nowrap; background:rgba(3,23,18,.7); }
 #notice { left:50%; transform:translateX(-50%); bottom:calc(var(--base) + var(--thumb) + 62px); }
 dialog {
@@ -239,29 +288,49 @@ dialog .heading h2 { font-size:23px; }
   #feed svg,#resume svg { display:none; }
   .heading em { font-size:12px; }
   .heading { gap:6px; }
-  #modes { top:69px; }
+  #modes { top:calc(69px + env(safe-area-inset-top)); }
   #settings { width:213px; }
   #guide,.tools .circle { width:34px; height:34px; }
 }
+@media (min-width:931px) and (max-width:1010px), (max-height:620px) and (min-width:801px) and (max-width:880px) {
+  #modes:has(#playback:not([hidden])) #drag button { padding-inline:10px; }
+  #playback #loop { width:38px; }
+  #loop span { display:none; }
+}
 @media (max-width:720px), (max-height:620px) and (max-width:800px) {
   #modes:has(#playback:not([hidden])) #drag button { width:38px; height:36px; padding:0; }
-  #modes:has(#playback:not([hidden])) #drag span,#replay span { display:none; }
-  #playback #replay { width:38px; }
+  #modes:has(#playback:not([hidden])) #drag span,#replay span,#loop span { display:none; }
+  #playback #replay,#playback #loop { width:38px; }
   #playback #speed { width:74px; font-size:12px; }
   #timecode { font-size:11px; }
+  #timeline { margin-inline:13px; }
+  #preview { left:50% !important; }
 }
 @media (max-height:620px) and (min-width:521px) {
   #playback button { height:30px; }
   #modes:has(#playback:not([hidden])) #drag button { height:30px; }
+  #timeline { margin-top:0; }
+  #rail { height:31px; --line:9px; }
+  #modes #marks button { padding-top:15px; font-size:10px; }
+  #rail::before,#rail::after { bottom:0; }
 }
-@media (max-width:365px), (min-width:521px) and (max-width:700px) and (max-height:620px) {
+@media (max-width:390px), (min-width:521px) and (max-width:720px) and (max-height:620px) {
   #playback { margin-left:3px; padding-left:4px; }
-  #modes:has(#playback:not([hidden])) #drag button,#playback button,#playback #replay { width:34px; }
+  #modes:has(#playback:not([hidden])) #drag button,#playback button,#playback #replay,#playback #loop { width:33px; }
   #playback #speed { width:52px; }
   #speed svg { display:none; }
   #timecode { font-size:10px; }
 }
-@media (min-width:521px) and (max-width:640px) and (max-height:620px) {
+@media (max-width:390px) {
+  #modes:has(#playback:not([hidden])) #drag button,#playback button,#playback #replay,#playback #loop {
+    width:min(38px, calc((100vw - 101px) / 7));
+  }
+}
+@media (max-width:520px) and (max-height:650px) {
+  #app:has(#timeline:not([hidden])) #magnification { top:max(46%,calc(268px + env(safe-area-inset-top))); gap:12px; }
+  #app:has(#timeline:not([hidden])) #ruler { height:clamp(90px,calc(100vh - 466px),122px); }
+}
+@media (min-width:521px) and (max-width:680px) and (max-height:620px) {
   #app:has(#playback:not([hidden])) .identity div { display:none; }
 }
 @media (prefers-reduced-motion:reduce) {

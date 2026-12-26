@@ -4,10 +4,11 @@ import {createWorld,divisionSample,mouth,step,stir,STEP} from '../src/sim.ts'
 import {Camera} from '../src/camera.ts'
 import {Field} from '../src/field.ts'
 import {Playback} from '../src/playback.ts'
+import {visibleMoments} from '../src/moments.ts'
 
-function observe(species,offset=0,seed=26) {
+function observe(species,offset=0,seed=26,alpha=.375) {
   const w=species==='paramecium'?divisionSample(seed).world:createWorld(seed)
-  const field=new Field(w), camera=new Camera(), alpha=.375
+  const field=new Field(w), camera=new Camera()
   for(let i=0;i<offset;i++) { step(w);field.advect(w) }
   camera.resize(1280,720)
   camera.travel(w.animals.find(a=>a.species===species),true,true)
@@ -164,4 +165,168 @@ test('multiple strokes per step replay in order through a checkpoint without dou
   play.replay()
   run(31)
   assert.deepEqual(frame(),braced)
+})
+
+test('warming the rail leaves the live field untouched and out-of-order seeks match linear playback',()=>{
+  const rows=[
+    ['rotifer',1,'捕获',228],
+    ['paramecium',0,'分离',504],
+    ['daphnia',1,'截留',153],
+    ['tardigrade',1,'落爪',298],
+    ['volvox',1,'90°',462]
+  ]
+  for(const [species,offset,label,tick] of rows) {
+    const {play,frame,run}=observe(species,offset)
+    run(0) // Resolve the final optical projection after the opening flight.
+    const before=frame()
+    play.prepare(Infinity)
+    assert.deepEqual(frame(),before)
+    assert.ok(play.moments.some(m=>m.frame===tick && m.label===label),species)
+    for(const width of [263,310,512]) {
+      const cues=visibleMoments(play.moments,play.start,play.end,width)
+      assert.ok(cues.some(m=>m.frame===tick))
+      for(let i=1;i<cues.length;i++) assert.ok((cues[i].frame-cues[i-1].frame)*width/play.end>=26)
+    }
+    const expected=observe(species,offset)
+    const records=new Map([[0,before]])
+    const ticks=[...play.moments.map(m=>m.frame),play.end]
+    for(const t of ticks) {
+      expected.run(t-expected.play.position)
+      records.set(t,expected.frame())
+    }
+    const marks=structuredClone(play.moments)
+    for(const t of [play.end,...ticks.reverse(),0,tick,play.end]) {
+      play.seek(t)
+      run(0)
+      assert.deepEqual(frame(),records.get(t))
+    }
+    assert.deepEqual(play.moments,marks)
+  }
+})
+
+test('a new current cancels predicted captures and moves fission and claw cues to the actual step',()=>{
+  for(const [species,tick,label] of [['daphnia',87,'截留'],['rotifer',128,'捕获'],['paramecium',290,'分离'],['tardigrade',87,'落爪']]) {
+    const {play,camera,w,run,frame}=observe(species)
+    play.prepare(Infinity)
+    const predicted=play.moments.find(m=>m.frame>tick && m.label===label)
+    assert.ok(predicted)
+    play.seek(tick)
+    const a=camera.follow, at=a.prey??a
+    stir(w,at.x,at.y,360,-198,130)
+    play.record()
+    assert.ok(!play.moments.some(m=>m.frame>tick))
+    play.prepare(Infinity)
+    const first=play.moments.find(m=>m.frame>tick)
+    assert.equal(first.frame,tick+1)
+    assert.equal(first.label,a.prey?'脱离':species==='paramecium'?'暂缓':'抓紧')
+    assert.ok(!play.moments.some(m=>m.frame===predicted.frame && m.label===label))
+    const revised=play.moments.find(m=>m.frame>tick && m.label===label)
+    if(revised) assert.ok(revised.frame>predicted.frame)
+    const check=revised?.frame??play.end
+    play.seek(check)
+    run(0)
+    const state=frame()
+    play.replay()
+    run(check)
+    assert.deepEqual(frame(),state)
+  }
+})
+
+test('loop wrapping, stepping and fractional overshoot reproduce the same capture without drift',()=>{
+  const {play,run,alpha,frame}=observe('daphnia',1)
+  play.prepare(Infinity)
+  play.select(146,159)
+  assert.equal(play.speed,.5)
+  play.seek(146)
+  run(0)
+  const beginning=frame()
+  let fraction=alpha
+  for(let i=0;i<32;i++) fraction=play.move(fraction+3.25)
+  run(0)
+  assert.equal(fraction,alpha)
+  assert.deepEqual(frame(),beginning)
+  fraction=play.move(fraction-1)
+  assert.equal(play.position,158)
+  fraction=play.move(fraction+1)
+  assert.equal(play.position,146)
+  fraction=play.move(fraction+39.875)
+  assert.ok(fraction>=0 && fraction<1)
+  assert.equal(play.elapsed(fraction),146.875*STEP)
+  play.clearLoop()
+  assert.equal(play.speed,1)
+  play.cycleSpeed()
+  play.cycleSpeed()
+  play.select(play.end,play.end)
+  assert.deepEqual(play.loop,{start:play.end-1,end:play.end})
+  assert.equal(play.speed,.25)
+  play.seek(play.end-1)
+  fraction=play.move(alpha+9.875)
+  assert.equal(play.elapsed(fraction),(play.end-.125)*STEP)
+  play.replay()
+  assert.equal(play.loop,null)
+  assert.equal(play.speed,.25)
+  assert.equal(play.position,0)
+})
+
+test('a long observation bounds the rail, keeps both seek limits and can branch after replay',()=>{
+  const {play,w,run,camera}=observe('rotifer',90)
+  const length=play.end
+  run(220)
+  w.feedRequested=camera.follow
+  play.record()
+  run(2080)
+  play.prepare(Infinity)
+  assert.ok(play.start>0 && play.end-play.start<=35/STEP)
+  assert.ok(play.moments.every(m=>m.frame>=play.start && m.frame<=play.end))
+  play.seek(-500)
+  assert.equal(play.position,play.start)
+  assert.equal(play.canBack,false)
+  play.seek(1e6)
+  assert.equal(play.position,play.end)
+  play.replay()
+  assert.equal(play.start,0)
+  assert.equal(play.end,length)
+  run(34)
+  stir(w,0,0,110,20,68)
+  play.record()
+  play.prepare(Infinity)
+  play.seek(301)
+  assert.equal(camera.follow.lastFeed,undefined)
+})
+
+test('a 0.25× loop reaches the exact contact step despite fractional millisecond frame times',()=>{
+  const {play:p,w}=observe('daphnia',1,26,0)
+  p.select(121,199)
+  p.cycleSpeed()
+  assert.equal(p.speed,.25)
+  p.seek(121)
+  let fraction=0
+  for(let i=0;i<752;i++) fraction=p.move(fraction+p.speed*(1-1e-13))
+  assert.equal(p.position,153)
+  assert.equal(fraction,0)
+  assert.equal(p.elapsed(fraction),153*STEP)
+  assert.ok(w.events.some(e=>e.kind==='strain' && e.tick===w.tick))
+})
+
+test('rotating the screen reprojects the entire lens path, including the preview and loop entrance',()=>{
+  for(const species of ['rotifer','paramecium','daphnia','tardigrade','volvox']) {
+    const {play,camera,run,frame}=observe(species)
+    play.prepare(Infinity)
+    const marks=structuredClone(play.moments)
+    play.seek(marks[0].frame)
+    for(const [width,height] of [[390,844],[844,390],[1280,720]]) {
+      camera.resize(width,height)
+      play.reframe()
+      for(const m of marks) {
+        play.seek(m.frame)
+        run(0)
+        const at=frame()
+        const start=Math.max(0,m.frame-59)
+        play.seek(start)
+        run(m.frame-start)
+        assert.deepEqual(frame(),at)
+      }
+      assert.deepEqual(play.moments,marks)
+    }
+  }
 })

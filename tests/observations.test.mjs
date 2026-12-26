@@ -192,6 +192,30 @@ test('close-up targets stay in view on small phones, landscape, desktop and wide
   }
 })
 
+test('both daughter cells clear the timeline and lower controls at separation',()=>{
+  const {world:w,subject:a}=divisionSample(26)
+  const views=[[320,568,154,344],[390,844,162,613],[568,320,87,242],[768,1024,177,875],[1280,720,115,603]]
+    .map(([width,height,top,bottom])=>{
+      const c=new Camera()
+      c.resize(width,height)
+      c.travel(a,true,true)
+      return {c,top,bottom}
+    })
+  for(let i=0;i<570;i++){
+    step(w)
+    for(const {c,top,bottom} of views) {
+      c.update(STEP,0)
+      if(!a.daughter) continue
+      for(const cell of [a,a.daughter]) {
+        const p=pose(cell,0)
+        const y=toScreen(c.view,p.x,p.y).y
+        const half=(Math.hypot(92*Math.sin(p.a),34*Math.cos(p.a))+5)*cell.size*c.view.scale
+        assert.ok(y-half>top && y+half<bottom)
+      }
+    }
+  }
+})
+
 test('manual zoom takes over at the current pixel even when following both daughters',()=>{
   for(const [id,steps] of [[2,534],[3,273],[4,322],[5,276]]){
     const w=id===2?divisionSample(26).world:createWorld()

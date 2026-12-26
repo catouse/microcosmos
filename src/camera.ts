@@ -90,14 +90,28 @@ function magnification(v:View,width:number,height:number) {
 function divisionFrame(a:Animal,alpha:number,v:View) {
   const p=pose(a,alpha), s=a.size
   const wide=framing(a,v.width,v.height)
+  // Allow for the two rows of playback controls. As the lobes separate,
+  // centre them between the timeline and the specimen strip.
+  const compact=v.height<=620 && v.width>520, portrait=v.width<=720 && !compact
+  const top=compact?87:portrait?(v.width<=365?154:162):
+    v.width<=930?177:85+Math.max(27,v.height*.041)
+  const bottom=compact?80:portrait?187+clamp(v.width*.109,36,52):
+    Math.max(30,v.height*.046)+clamp(v.height*.066,48,66)+36
+  const room=Math.max(120,v.height-top-bottom)
+  const shift=top+room*.5-v.height*(portrait?.443:.459)
+  const unit=scaleAtOne(v.width,v.height)
+  const fit=(w:number,h:number,pair=1)=>{
+    const zoom=magnification(v,w,h)
+    return mix(zoom,clamp((room-16)*.91/(h*unit),3.68,zoom),pair)
+  }
   if(a.daughter) {
     const q=pose(a.daughter,alpha)
     const release=smooth(1.75,3.38,a.age)
     const weight=.5*(1-release)
     const w=Math.abs(q.x-p.x)+s*(102+99*Math.abs(Math.cos(p.a)))
     const h=Math.abs(q.y-p.y)+s*(102+99*Math.abs(Math.sin(p.a)))
-    return {x:mix(p.x,q.x,weight),y:mix(p.y,q.y,weight),z:mix(p.z,q.z,weight),
-      zoom:mix(magnification(v,w,h),wide,release)}
+    const zoom=mix(fit(w,h),wide,release)
+    return {x:mix(p.x,q.x,weight),y:mix(p.y,q.y,weight)+shift*(1-release)/(zoom*unit),z:mix(p.z,q.z,weight),zoom}
   }
   if(a.fissions && !a.division) return {...p,zoom:wide}
   // Follow the separating nuclei and the furrow. Ease back before scission
@@ -107,7 +121,9 @@ function divisionFrame(a:Animal,alpha:number,v:View) {
   const pad=65+14*smooth(.41,.75,d)
   const w=(l*Math.abs(Math.cos(p.a))+pad)*s, h=(l*Math.abs(Math.sin(p.a))+pad)*s
   const center=point(p,-8*s*(1-smooth(0,.36,d)),4*s*(1-d))
-  return {...center,zoom:mix(wide,magnification(v,w,h),smooth(30.38,32.4,a.age))}
+  const pair=smooth(.5,.87,d)
+  const zoom=mix(wide,fit(w,h,pair),smooth(30.38,32.4,a.age))
+  return {...center,y:center.y+shift*pair/(zoom*unit),zoom}
 }
 
 function filterFrame(a:Animal,alpha:number,v:View) {

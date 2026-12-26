@@ -1,12 +1,13 @@
 import './style.css'
 import {createElement, createIcons, BookOpen, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
-  ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, ZoomIn, ScanEye, Gauge, StepBack, StepForward, CornerUpLeft, X} from 'lucide'
+  ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, Repeat2, ZoomIn, ScanEye, Gauge, StepBack, StepForward, CornerUpLeft, X} from 'lucide'
 import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, step, STEP, stir, STRAIN,
   type Animal, type Species, type World} from './sim.ts'
 import {Camera, fieldScale, MAX_ZOOM, toWorld} from './camera.ts'
 import {microscope} from './optics.ts'
 import {Field, speciesDraw} from './field.ts'
 import {Playback} from './playback.ts'
+import {bindTimeline} from './timeline.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const button = (id:string) => $<HTMLButtonElement>('#'+id)
@@ -34,6 +35,7 @@ const observations = {
 }
 let display: ReturnType<typeof microscope>
 let paused = false, panMode=false, dirty=true, alpha=0, last=0
+const timeline=bindTimeline(()=>paused,jump)
 let adjustMode: 'light'|'focus'|null = null
 let noticeTimer=0
 let frameQuality=1
@@ -49,6 +51,7 @@ function notify(text:string) {
 
 function sizes() {
   camera.resize(canvas.clientWidth,canvas.clientHeight)
+  playback?.reframe()
   const ratio=Math.min(window.devicePixelRatio || 1,2.25,Math.sqrt(2640000/v.width/v.height))*frameQuality
   canvas.width=Math.round(v.width*ratio)
   canvas.height=Math.round(v.height*ratio)
@@ -265,6 +268,7 @@ function setPlayback(next:Playback|null) {
   if(playback===next) return
   const changed=!!playback!==!!next
   playback=next
+  timeline.connect(next)
   showSpeed()
   if(!changed) return
   // Keep a single play button and a single step button across both layouts.
@@ -280,14 +284,33 @@ function setPlayback(next:Playback|null) {
 function replay() {
   if(!playback || help.open) return
   playback.replay()
+  jump(0,true)
+}
+function jump(frame:number,play=false) {
+  if(!playback || help.open) return
+  playback.seek(frame)
   alpha=playback.startAlpha
-  if(paused) togglePlay()
+  if(paused===play) togglePlay()
+  showSpeed()
   tooltip.hidden=$('#notice').hidden=true
   last=0
   dirty=true
 }
+function toggleLoop() {
+  const p=playback
+  if(!p || help.open) return
+  if(p.loop) {
+    p.clearLoop()
+    showSpeed()
+    dirty=true
+    return
+  }
+  const length=2/STEP
+  const start=clamp(p.position-.8/STEP,p.start,p.end-length)
+  p.select(start,start+length)
+  jump(start,true)
+}
 function advance() {
-  if(playback) return playback.advance()
   step(world)
   field.advect(world)
 }
@@ -295,8 +318,10 @@ function singleFrame(direction:1|-1) {
   if(help.open || (!playback && (!paused || v.zoom<1.74))) return
   if(direction===-1 && !playback?.canBack) return
   if(!paused) togglePlay()
-  if(playback) camera.flight=null
-  if(direction===-1) playback!.back()
+  if(playback) {
+    camera.flight=null
+    alpha=playback.move(alpha+direction)
+  }
   else advance()
   tooltip.hidden=true
   dirty=true
@@ -459,7 +484,7 @@ function pointerInput() {
 }
 
 function controls() {
-  createIcons({icons:{BookOpen,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
+  createIcons({icons:{BookOpen,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
   for(let i=0;i<=35;i++){
     const tick=document.createElement('i')
     tick.style.bottom=i/35*100+'%'
@@ -478,6 +503,7 @@ function controls() {
   button('previous').onclick=()=>singleFrame(-1)
   button('advance').onclick=()=>singleFrame(1)
   button('replay').onclick=replay
+  button('loop').onclick=toggleLoop
   button('speed').onclick=changeSpeed
   button('stir').onclick=()=>setMode(false)
   button('move').onclick=()=>setMode(true)
@@ -534,12 +560,14 @@ function controls() {
       e.preventDefault()
       if(!e.repeat) togglePlay()
     }
-    if(e.target instanceof HTMLInputElement) return
+    if(e.target instanceof HTMLInputElement &&
+      !(e.target.closest('#timeline') && ['KeyL','KeyS','KeyR'].includes(e.code))) return
     if(e.key==='ArrowRight' && (paused || playback)) {e.preventDefault();singleFrame(1)}
     if(playback) {
       if(e.key==='ArrowLeft') {e.preventDefault();singleFrame(-1)}
       if(!e.repeat && e.code==='KeyS') changeSpeed()
       if(!e.repeat && e.code==='KeyR') replay()
+      if(!e.repeat && e.code==='KeyL') toggleLoop()
     }
     if(e.key==='=' || e.key==='+') zoomBy(1.4)
     if(e.key==='-') zoomBy(1/1.4)
@@ -559,7 +587,8 @@ function frame(now:number) {
   if(freeze) frames=0
   else {
     alpha+=dt*(playback?.speed??1)/STEP
-    while(alpha>=1) {
+    if(playback) alpha=playback.move(alpha)
+    else while(alpha>=1) {
       advance()
       alpha-=1
     }
@@ -567,7 +596,8 @@ function frame(now:number) {
   const t=camera.target
   const moving=camera.flight || (!camera.closeup &&
     Math.abs(v.x-t.x)+Math.abs(v.y-t.y)+Math.abs(v.zoom-t.zoom)+(!camera.follow?Math.abs(v.focus-camera.focusGoal):0)>.0002)
-  if(!freeze || moving || dirty) {
+  const redraw=!freeze || moving || dirty
+  if(redraw) {
     camera.update(dt,alpha,freeze)
     const time=Math.max(0,world.tick-1+alpha)*STEP
     field.render(display.mesh,world,v,time,alpha,camera.follow?.id||0)
@@ -587,6 +617,11 @@ function frame(now:number) {
         frames=0
       }
     }
+  }
+  if(playback) {
+    const count=playback.moments.length
+    if(!pointers.size && !help.open) playback.prepare()
+    if(redraw || count!==playback.moments.length) timeline.draw(alpha)
   }
   requestAnimationFrame(frame)
 }
