@@ -1,7 +1,8 @@
 import type {Boxes, Layout, Note} from './annotations.ts'
+import {bindAnnotationPresets} from './annotationPresets.ts'
 import {clamp} from './sim.ts'
 
-export function bindAnnotationEditor(lens:HTMLCanvasElement,changed:()=>void) {
+export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,HTMLInputElement>,changed:()=>void) {
   const panel=document.getElementById('annotations')!
   const toggle=document.getElementById('annotate')!
   const choices=document.getElementById('noteChoices')!
@@ -11,6 +12,11 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,changed:()=>void) {
   const buttons=targets.querySelectorAll('button')
   const titles={name:'名称',scale:'比例尺',captions:'字幕'}
   const layout:Layout={}
+  const presets=bindAnnotationPresets(layout,inputs,()=>{
+    show(false)
+    changed()
+    toggle.focus({preventScroll:true})
+  })
   let selected:Note|undefined
   let boxes:Boxes={}
   let drag:{id:number,x:number,y:number,original:Layout[Note]}|undefined
@@ -26,6 +32,7 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,changed:()=>void) {
     for(const b of buttons) b.ariaPressed=String(b.dataset.note===key)
     choices.hidden=!!key
     tools.hidden=!key
+    presets.hidden=true
     if(key) {
       tools.querySelector('label')!.textContent=titles[key]+'大小'
       size.value=String(Math.round((layout[key]?.size??1)*100))

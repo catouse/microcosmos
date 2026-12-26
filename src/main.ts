@@ -1,5 +1,5 @@
 import './style.css'
-import {createElement, createIcons, BookOpen, Captions, Check, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
+import {createElement, createIcons, BookOpen, Captions, Check, ChevronLeft, ChevronRight, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
   ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, Repeat2, Link, Download, ZoomIn, ScanEye, Gauge, StepBack, StepForward, CornerUpLeft, X} from 'lucide'
 import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, step, STEP, stir, STRAIN,
   type Animal, type Species, type World} from './sim.ts'
@@ -27,7 +27,7 @@ const withScale = $<HTMLInputElement>('#withScale')
 const withCaptions = $<HTMLInputElement>('#withCaptions')
 let previewState:{bounds:Bounds,scale:number,cue?:Moment}|undefined
 let notesDirty=false
-const editor=bindAnnotationEditor(canvas,()=>{notesDirty=true})
+const editor=bindAnnotationEditor(canvas,{name:withName,scale:withScale,captions:withCaptions},()=>{notesDirty=true})
 let exporting:AbortController|null=null
 const zoom = $<HTMLInputElement>('#zoom')
 const slider = $<HTMLInputElement>('#adjustValue')
@@ -623,7 +623,7 @@ function pointerInput() {
 }
 
 function controls() {
-  createIcons({icons:{BookOpen,Captions,Check,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,Link,Download,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
+  createIcons({icons:{BookOpen,Captions,Check,ChevronLeft,ChevronRight,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,Link,Download,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
   for(let i=0;i<=35;i++){
     const tick=document.createElement('i')
     tick.style.bottom=i/35*100+'%'

@@ -81,6 +81,37 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
 #annotations input { accent-color:var(--accent); margin:0; width:16px; height:16px; }
 #annotations label:has(:checked) { color:var(--accent); }
 #noteChoices { display:contents; }
+#openPresets,#notePresets button {
+  font-size:13px; white-space:nowrap; min-height:34px; border-radius:17px; gap:4px;
+}
+#openPresets { padding:0 7px 0 10px; color:var(--accent); gap:1px; position:relative; }
+#openPresets::before {
+  content:""; position:absolute; left:0; width:1px; height:15px; background:#d3ffac54;
+}
+#openPresets svg,#notePresets svg { width:16px; height:16px; }
+#notePresets { width:min(280px,calc(100vw - 32px)); font-size:13px; }
+.presetBar,.presetBar>div,#presetForm,#presetList>div {
+  display:flex; align-items:center; justify-content:space-between; gap:4px;
+}
+.presetBar>div,#presetForm,#presetList button:first-child { flex:1; min-width:0; }
+#notePresets button { padding:0 10px; }
+#notePresets #presetBack,#presetList button:last-child { min-width:34px; padding:0; }
+#newPreset,#presetList [aria-current] { color:var(--accent); }
+#notePresets #presetName {
+  flex:1; min-width:0; height:30px; padding:0 8px; font-size:14px; user-select:text; -webkit-user-select:text;
+  border:1px solid #d2ffa161; background:#061b14; border-radius:9px; cursor:text; outline-offset:0;
+}
+#presetForm button { background:var(--accent); color:#133222; }
+#confirmPreset,#presetError { color:#ffb6a1; }
+#presetError { display:block; padding:6px 12px; }
+#presetList { max-height:min(30vh,180px); overflow-y:auto; overscroll-behavior:contain; }
+#presetList>div { border-top:1px solid #d2ffa121; }
+#presetList button:first-child { justify-content:space-between; padding-left:14px; }
+#presetList button:last-child { color:#d3e4d9bd; }
+#presetList span,#presetConfirm span {
+  white-space:pre-wrap; overflow-wrap:anywhere; text-align:left; line-height:1.4; padding:5px 0;
+}
+#notePresets button:focus-visible { outline-offset:-2px; }
 #noteTools { display:flex; align-items:center; gap:4px; }
 #noteTools label { padding:0 3px 0 8px; }
 #noteTools #noteSize { width:clamp(74px,10vw,112px); height:32px; touch-action:none; }
@@ -260,7 +291,7 @@ dialog .heading h2 { font-size:23px; }
   #subjects button:hover,#adjust button:hover { color:#edffdb; }
   #modes button:not(:disabled):not([aria-pressed=true]):hover { background-color:#effff020; color:var(--accent); }
   #clipActions button:hover { background:#d5ffa31f; }
-  #noteChoices label:hover,#noteReset:hover { background:#d5ffa314; }
+  #noteChoices :is(label,button):hover,#noteReset:hover,#notePresets button:not([type=submit]):hover { background:#d5ffa314; }
   #annotationTargets button:hover { outline:1px solid var(--accent); }
 }
 @media (max-width:930px) {
@@ -491,6 +522,7 @@ dialog .heading h2 { font-size:23px; }
 }
 @media (min-width:931px) and (max-width:1180px) {
   #annotations label { font-size:12px; gap:4px; padding:0 4px; }
+  #notePresets { width:236px; }
   #noteTools { gap:2px; }
   #noteTools #noteSize { width:74px; }
   #noteTools button { width:31px; }
@@ -500,6 +532,18 @@ dialog .heading h2 { font-size:23px; }
     position:fixed; inset:auto auto calc(var(--base) + var(--thumb) / 2 - 8px) 50%;
     translate:-50% 0; width:max-content;
   }
-  #annotations label { min-height:40px; }
+  #annotations label,#openPresets,#notePresets button { min-height:40px; }
+  #notePresets #presetName { font-size:16px; height:36px; }
+  #annotations:has(#notePresets:not([hidden]) #presetList:not([hidden])) { bottom:max(10px,env(safe-area-inset-bottom)); }
   header:has(#annotations:not([hidden])) ~ #subjects { visibility:hidden; }
+}
+@media (max-width:720px) and (min-height:621px), (max-width:520px) {
+  header:has(#notePresets:not([hidden]) #presetList:not([hidden])) ~ :is(#detail,#adjust,.scale) { visibility:hidden; }
+}
+@media (max-width:930px) and (pointer:coarse) {
+  /* Use the playback area for text entry, above the software keyboard. */
+  #annotations:has(#notePresets:not([hidden]) #presetForm:not([hidden])) {
+    top:calc(max(94px,4.1vh + 54px) + env(safe-area-inset-top)); bottom:auto;
+  }
+  header:has(#notePresets:not([hidden]) #presetForm:not([hidden])) ~ #modes { visibility:hidden; }
 }
