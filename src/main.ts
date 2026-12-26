@@ -11,7 +11,7 @@ import {clipLink, observations, openClip, readClip} from './clip.ts'
 import {encodeSelection, supportsVideo, type Format} from './export.ts'
 import {annotate, type Bounds} from './annotations.ts'
 import {bindAnnotationEditor} from './annotationEditor.ts'
-import {presetLink, readPreset} from './annotationPresets.ts'
+import {applyPreset, captureLayout, presetLink, readPreset} from './annotationPresets.ts'
 import type {Moment} from './moments.ts'
 import {bindTimeline} from './timeline.ts'
 
@@ -28,7 +28,8 @@ const withScale = $<HTMLInputElement>('#withScale')
 const withCaptions = $<HTMLInputElement>('#withCaptions')
 let previewState:{bounds:Bounds,scale:number,cue?:Moment}|undefined
 let notesDirty=false
-const editor=bindAnnotationEditor(canvas,{name:withName,scale:withScale,captions:withCaptions},
+const noteInputs={name:withName,scale:withScale,captions:withCaptions}
+const editor=bindAnnotationEditor(canvas,noteInputs,
   ()=>{notesDirty=true},p=>copyLink(presetLink(p,camera.follow!.species,location.href),'预设'))
 let exporting:AbortController|null=null
 const zoom = $<HTMLInputElement>('#zoom')
@@ -332,19 +333,23 @@ function toggleLoop() {
   p.select(start,start+length)
   jump(start,true)
 }
-function shareClip() {
+function shareClip(withNotes=false) {
   const clip=playback?.clip
   if(!clip) return
   let url:string
   try {
-    url=clipLink(clip,location.href)
+    url=clipLink(clip,location.href,withNotes?captureLayout(noteInputs,editor.layout):undefined)
   } catch {
     notify('观察记录过长，无法生成片段链接')
     return
   }
-  copyLink(url,'片段')
+  if(withNotes) {
+    editor.show(false)
+    button('annotate').focus({preventScroll:true})
+  }
+  copyLink(url,withNotes?'带标注的片段':'片段')
 }
-async function copyLink(url:string,kind:'片段'|'预设') {
+async function copyLink(url:string,kind:'片段'|'带标注的片段'|'预设') {
   try {
     await navigator.clipboard.writeText(url)
     notify(kind+'链接已复制')
@@ -650,7 +655,8 @@ function controls() {
   button('advance').onclick=()=>singleFrame(1)
   button('replay').onclick=replay
   button('loop').onclick=toggleLoop
-  button('share').onclick=shareClip
+  button('share').onclick=()=>shareClip()
+  button('shareAnnotated').onclick=()=>shareClip(true)
   button('gif').onclick=()=>saveClip('gif')
   button('mp4').onclick=()=>saveClip('mp4')
   supportsVideo().then(ok=>button('mp4').hidden=!ok)
@@ -837,6 +843,7 @@ async function loadClip() {
     recording=c.recording
     alpha=c.alpha
     setPlayback(scene.playback)
+    if(c.notes) applyPreset(c.notes,noteInputs,editor.layout)
     sizes()
     return true
   } catch {

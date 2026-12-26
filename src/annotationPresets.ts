@@ -1,21 +1,25 @@
 import {Check, createElement, Link, Trash2} from 'lucide'
 import type {Layout, Note} from './annotations.ts'
+import {keys, readLayout, validLayout, writeLayout, type AnnotationLayout} from './annotationLayout.ts'
 import {observationUrl} from './clip.ts'
 import type {Species} from './sim.ts'
 
 const storageKey='microcosmos.annotation-presets.v1'
-const keys=['name','scale','captions'] as const
 type Inputs=Record<Note,HTMLInputElement>
-export type Preset={title:string,visible:Record<Note,boolean>,layout:Layout}
+export type Preset=AnnotationLayout & {title:string}
 
 // Store only switches and relative geometry. Text, scale readings, visible
 // cues and safe margins belong to the destination shot.
-export function capturePreset(title:string,inputs:Inputs,layout:Layout):Preset {
+export function captureLayout(inputs:Inputs,layout:Layout):AnnotationLayout {
   const visible={name:inputs.name.checked,scale:inputs.scale.checked,captions:inputs.captions.checked}
-  return {title,visible,layout:structuredClone(layout)}
+  return {visible,layout:structuredClone(layout)}
 }
 
-export function applyPreset(preset:Preset,inputs:Inputs,layout:Layout) {
+export function capturePreset(title:string,inputs:Inputs,layout:Layout):Preset {
+  return {title,...captureLayout(inputs,layout)}
+}
+
+export function applyPreset(preset:AnnotationLayout,inputs:Inputs,layout:Layout) {
   for(const k of keys) {
     inputs[k].checked=preset.visible[k]
     if(preset.layout[k]) layout[k]=structuredClone(preset.layout[k])
@@ -23,18 +27,8 @@ export function applyPreset(preset:Preset,inputs:Inputs,layout:Layout) {
   }
 }
 
-function validPreset(p:Preset) {
-  if(typeof p?.title!=='string' || !p.title || p.title!==p.title.trim() || p.title.length>32 ||
-    !p.layout || typeof p.layout!=='object' || Array.isArray(p.layout)) return false
-  const unit=(x:number)=>Number.isFinite(x) && x>=0 && x<=1
-  for(const k of keys) {
-    if(typeof p.visible?.[k]!=='boolean') return false
-    const item=p.layout[k]
-    if(item===undefined) continue
-    if(!Number.isFinite(item?.size) || item.size<.6 || item.size>1.6 || !Number.isInteger(item.size*20)) return false
-    if(item.center!==undefined && !(unit(item.center?.x) && unit(item.center?.y))) return false
-  }
-  return true
+function validTitle(title:string) {
+  return typeof title==='string' && !!title && title===title.trim() && title.length<=32
 }
 
 export function parsePresets(raw:string|null):Preset[] {
@@ -44,7 +38,7 @@ export function parsePresets(raw:string|null):Preset[] {
   if(!Array.isArray(data)) return []
   const titles=new Set<string>()
   return data.filter((p:Preset)=>{
-    if(!validPreset(p) || titles.has(p.title)) return false
+    if(!validTitle(p?.title) || !validLayout(p) || titles.has(p.title)) return false
     titles.add(p.title)
     return true
   })
@@ -55,14 +49,7 @@ export function parsePresets(raw:string|null):Preset[] {
 export function presetLink(p:Preset,species:Species,base:string) {
   const url=observationUrl(base,species,26)
   const data=new URLSearchParams({preset:p.title})
-  for(const k of keys) {
-    const fields=[Number(p.visible[k])]
-    const item=p.layout[k]
-    if(item) fields.push(item.size)
-    if(item?.center) fields.push(item.center.x,item.center.y)
-    data.set(k,fields.join('_'))
-  }
-  data.set('v','1') // A truncated link must not silently drop a note.
+  writeLayout(data,p)
   url.hash=data.toString()
   return url.href
 }
@@ -70,25 +57,14 @@ export function presetLink(p:Preset,species:Species,base:string) {
 export function readPreset(hash:string):Preset|null {
   if(!hash.startsWith('#preset=') || hash.length>1024) return null
   const data=new URLSearchParams(hash.slice(1))
-  if(data.size!==keys.length+2 || data.get('v')!=='1') return null
+  if(data.size!==keys.length+2) return null
   const title=data.get('preset')!
-  if(/[\x00-\x1f\x7f]/.test(title)) return null
-  const visible={name:false,scale:false,captions:false},layout:Layout={}
-  for(const k of keys) {
-    const fields=data.get(k)?.split('_')
-    if(!fields || ![1,2,4].includes(fields.length) || !/^[01]$/.test(fields[0]) ||
-      fields.some(s=>!s.trim())) return null
-    visible[k]=fields[0]==='1'
-    if(fields.length>1) {
-      const size=Number(fields[1])
-      layout[k]=fields.length===2?{size}:{size,center:{x:Number(fields[2]),y:Number(fields[3])}}
-    }
-  }
-  const result={title,visible,layout}
-  return validPreset(result)?result:null
+  if(!validTitle(title) || /[\x00-\x1f\x7f]/.test(title)) return null
+  const notes=readLayout(data)
+  return notes?{title,...notes}:null
 }
 
-function sameLayout(a:Preset,b:Preset) {
+function sameLayout(a:AnnotationLayout,b:AnnotationLayout) {
   return keys.every(k=>{
     const x=a.layout[k],y=b.layout[k]
     return a.visible[k]===b.visible[k] && (x?.size??1)===(y?.size??1) &&
@@ -173,7 +149,7 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
     if(incoming && saved(incoming)) incoming=undefined
     mode('list')
     list.replaceChildren()
-    const current=capturePreset('',inputs,layout)
+    const current=captureLayout(inputs,layout)
     for(const p of presets) {
       const row=document.createElement('div')
       const use=document.createElement('button'),remove=document.createElement('button')

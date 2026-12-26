@@ -1,3 +1,4 @@
+import {readLayout, writeLayout, type AnnotationLayout} from './annotationLayout.ts'
 import {Camera} from './camera.ts'
 import {Field} from './field.ts'
 import {initialSpan, Playback, railStart, rates, Recording, validRail} from './playback.ts'
@@ -90,7 +91,7 @@ export function observationUrl(base:string,species:Species,seed:number) {
   return url
 }
 
-export function clipLink(c:Clip,base:string) {
+export function clipLink(c:Clip,base:string,notes?:AnnotationLayout) {
   if(c.tick+c.end>maxTicks) throw Error('Observation too long')
   const url=observationUrl(base,c.species,c.seed)
   const data=new URLSearchParams({clip:c.start+'-'+c.end,speed:String(c.speed)})
@@ -101,6 +102,7 @@ export function clipLink(c:Clip,base:string) {
   if(c.automatic) data.set('auto','1')
   const actions=pack(c.recording,c.tick+c.end)
   if(actions) data.set('actions',actions)
+  if(notes) writeLayout(data,notes)
   // Keep required fields after the variable-length data. A message that
   // cuts the action list short cannot silently turn into another clip.
   data.set('tick',String(c.tick))
@@ -110,7 +112,7 @@ export function clipLink(c:Clip,base:string) {
   return url.href
 }
 
-export function readClip(url:URL):Clip|null {
+export function readClip(url:URL):(Clip & {notes?:AnnotationLayout})|null {
   if(!url.hash.startsWith('#clip=') || url.hash.length>maxHash) return null
   const data=new URLSearchParams(url.hash.slice(1))
   const species=(Object.keys(observations) as Species[]).find(key=>observations[key][0]===url.searchParams.get('view'))
@@ -126,9 +128,11 @@ export function readClip(url:URL):Clip|null {
     !validRail(species,rail) || start<railStart(rail) || start>=end || end>rail ||
     tick<1 || tick+end>maxTicks || id<1 || !(alpha>=0 && alpha<1) ||
     light<25 || light>185 || Math.abs(focus)>170) return null
+  const notes=readLayout(data)
+  if(notes===null) return null
   try {
     const recording=unpack(data.get('actions'),tick+end)
-    return {seed,species,id,tick,alpha,light,focus,start,end,rail,speed,automatic,recording}
+    return {seed,species,id,tick,alpha,light,focus,start,end,rail,speed,automatic,recording,notes}
   } catch { return null }
 }
 

@@ -80,15 +80,17 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
 }
 #annotations input { accent-color:var(--accent); margin:0; width:16px; height:16px; }
 #annotations label:has(:checked) { color:var(--accent); }
-#noteChoices { display:contents; }
-#openPresets,#notePresets button {
+#noteChoices { display:grid; grid-template-columns:repeat(4,auto); }
+#openPresets,#shareAnnotated,#notePresets button {
   font-size:13px; white-space:nowrap; min-height:34px; border-radius:17px; gap:4px;
 }
+#shareAnnotated { grid-column:1 / -1; min-height:28px; color:var(--accent); background:#d5ffa310; }
+.tools:has(#selectionActions[hidden]) #shareAnnotated,#noteChoices:not(:has(:checked)) #shareAnnotated { display:none; }
 #openPresets { padding:0 7px 0 10px; color:var(--accent); gap:1px; position:relative; }
 #openPresets::before {
   content:""; position:absolute; left:0; width:1px; height:15px; background:#d3ffac54;
 }
-#openPresets svg,#notePresets svg { width:16px; height:16px; }
+#noteChoices svg,#notePresets svg { width:16px; height:16px; }
 #notePresets { width:min(280px,calc(100vw - 32px)); font-size:13px; }
 .presetBar,.presetBar>div,#presetForm,#presetList>div,#presetOffer {
   display:flex; align-items:center; justify-content:space-between; gap:4px;
@@ -530,17 +532,28 @@ dialog .heading h2 { font-size:23px; }
   #noteTools #noteSize { width:74px; }
   #noteTools button { width:31px; }
 }
+@media (min-width:931px) and (max-height:620px) {
+  #noteChoices :is(label,button) { min-height:28px; }
+}
 @media (max-width:930px) {
   #annotations {
     position:fixed; inset:auto auto calc(var(--base) + var(--thumb) / 2 - 8px) 50%;
-    translate:-50% 0; width:max-content;
+    translate:-50% 0; width:max-content; --row:40px;
   }
-  #annotations label,#openPresets,#notePresets button { min-height:40px; }
+  #annotations label,#notePresets button { min-height:40px; }
+  /* Anchor the switches while the share action appears underneath. */
+  .tools:has(#selectionActions:not([hidden])) #annotations:has(#noteChoices:not([hidden])) {
+    inset-block:calc(100% - 2 * var(--row) - 8px - max(6px,env(safe-area-inset-bottom))) auto;
+  }
+  #noteChoices :is(label,button) { min-height:var(--row); }
   #notePresets #presetName { font-size:16px; height:36px; }
   #annotations:has(#notePresets:not([hidden]) :is(#presetList,#closeShared):not([hidden])) {
     bottom:max(10px,env(safe-area-inset-bottom));
   }
   header:has(#annotations:not([hidden])) ~ #subjects { visibility:hidden; }
+}
+@media (min-width:521px) and (max-width:930px) and (max-height:620px) {
+  #annotations { --row:34px; }
 }
 @media (max-width:720px) and (min-height:621px), (max-width:520px) {
   header:has(#notePresets:not([hidden]) #presetList:not([hidden])) ~ :is(#detail,#adjust,.scale) { visibility:hidden; }

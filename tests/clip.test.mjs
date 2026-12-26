@@ -184,6 +184,57 @@ test('consecutive drag samples reuse motion data losslessly across ticks and gap
   assert.ok(link.length<1600)
 })
 
+test('a clip can include the current layout once without changing subsequent clean shares',async()=>{
+  const original=scene('daphnia'),p=original.follow(.625)
+  original.camera.view.light=.87
+  original.camera.focusOffset=-13
+  stir(original.world,22,-106,38,77,88)
+  p.record()
+  p.select(105,225)
+  while(p.speed!==.25) p.cycleSpeed()
+  const clean=clipLink(p.clip,base)
+  const layout={name:{size:.6,center:{x:0,y:1/3}},scale:{size:1.6},captions:{size:.95,center:{x:1e-7,y:1}}}
+  for(let mask=0;mask<8;mask++) {
+    const visible={name:!!(mask&1),scale:!!(mask&2),captions:!!(mask&4)}
+    const link=clipLink(p.clip,'file:///local.html',{title:'private',visible,layout})
+    assert.ok(link.startsWith(base) && !/private|preset=/.test(link))
+    const c=readClip(new URL(link))
+    assert.deepEqual(c.notes,{visible,layout})
+    assert.equal(clipLink(c,link,c.notes),link)
+    assert.equal(clipLink(c,link),clean)
+    assert.equal(readClip(new URL(clean)).notes,undefined)
+  }
+  const notes={visible:{name:true,scale:false,captions:true},layout}
+  const c=readClip(new URL(clipLink(p.clip,base,notes)))
+  const restored=await openClip(c,390,844),copy=restored.playback
+  assert.equal(clipLink(copy.clip,base),clean)
+  assert.equal(copy.position,105)
+  assert.equal(copy.speed,.25)
+  assert.equal(copy.caption(c.alpha).label,'引流')
+  copy.move(c.alpha+48)
+  assert.equal(copy.caption(c.alpha).label,'截留')
+  copy.move(c.alpha+72)
+  assert.equal(copy.position,105)
+  assert.equal(copy.caption(c.alpha).label,'引流')
+})
+
+test('old clip URLs stay identical and incomplete or ambiguous layouts cannot be applied',()=>{
+  const clean=base+'?seed=26&view=filtering#clip=105-225&speed=0.25&tick=1&id=4'
+  const clip=readClip(new URL(clean))
+  const notes={visible:{name:false,scale:true,captions:true},layout:{scale:{size:.85}}}
+  const link=clipLink(clip,clean,notes)
+  assert.equal(clipLink(clip,link),clean)
+  assert.deepEqual(readClip(new URL(link)).notes,notes)
+  for(const field of ['name=0','scale=1_0.85','captions=1','v=1']) {
+    assert.equal(readClip(new URL(link.replace('&'+field,''))),null)
+    assert.equal(readClip(new URL(link+'&'+field)),null)
+  }
+  for(const bad of ['','2','0_0.55','1_1.65','1_1_0','1_1_0_NaN','1_1_-1_1','1_1_2_0','1_1_0_0_1'])
+    assert.equal(readClip(new URL(link.replace('name=0','name='+bad))),null)
+  assert.equal(readClip(new URL(link.replace('v=1','v=2'))),null)
+  assert.equal(readClip(new URL(link.slice(0,link.indexOf('&tick')))),null)
+})
+
 test('offline files produce public links and bad or excessive parameters cannot launch a replay',async()=>{
   const original=scene('daphnia'),p=original.follow()
   p.select(105,225)
