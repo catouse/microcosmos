@@ -35,11 +35,36 @@ export function annotate(ctx:CanvasRenderingContext2D,view:View,options:Annotati
     const center=options.layout?.[key]?.center
     const y=center?clamp(center.y*h-height/2,top,bottom-height):key==='captions'?bottom-height:top
     const edge=center?Math.min(10,pad):pad
-    const right=rail && y+height>rail.top && y<rail.bottom?rail.left:w-edge
-    width=Math.min(width,right-edge)
-    const left=center?center.x*w-width/2:key==='scale'?w-pad-width:key==='name'?pad:(w-width)/2
-    const x=clamp(left,edge,right-width)
-    return boxes[key]={x,y,width,height}
+    function fit(y:number) {
+      const right=rail && y+height>rail.top && y<rail.bottom?rail.left:w-edge
+      const span=Math.min(width,right-edge)
+      const left=center?center.x*w-span/2:key==='scale'?w-pad-span:key==='name'?pad:(w-span)/2
+      return {x:clamp(left,edge,right-span),y,width:span,height}
+    }
+    let box=fit(y)
+    // On a shorter screen the safe margins can push distinct rows together.
+    // Only refit rows that were separate before clamping, in the nearest gap.
+    if(center && key!=='name') {
+      const earlier=key==='scale'?[boxes.name]:[boxes.name,boxes.scale]
+      const overlaps=(a:typeof box,b:typeof box)=>a.x<b.x+b.width && b.x<a.x+a.width &&
+        a.y<b.y+b.height && b.y<a.y+a.height
+      const crowded=earlier.some(b=>{
+        if(!b || !overlaps(box,b)) return false
+        const other=options.layout?.[b===boxes.name?'name':'scale']?.center
+        return other && Math.abs(center.y-other.y)*h>=(b.height+height)/2
+      })
+      if(crowded) {
+        let distance=Infinity
+        for(const b of earlier) if(b) for(const row of [b.y-height-4,b.y+b.height+4]) {
+          if(row<top || row+height>bottom || Math.abs(row-y)>=distance) continue
+          const next=fit(row)
+          if(earlier.some(other=>other && overlaps(next,other))) continue
+          distance=Math.abs(row-y)
+          box=next
+        }
+      }
+    }
+    return boxes[key]=box
   }
   function text(value:string,x:number,y:number) {
     ctx.strokeText(value,x,y)

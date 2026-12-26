@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {applyPreset,capturePreset,parsePresets} from '../src/annotationPresets.ts'
+import {applyPreset,capturePreset,parsePresets,presetLink,readPreset} from '../src/annotationPresets.ts'
+import {observations,readClip} from '../src/clip.ts'
 
 function inputs(mask) {
   return {name:{checked:!!(mask&1)},scale:{checked:!!(mask&2)},captions:{checked:!!(mask&4)}}
@@ -48,4 +49,48 @@ test('unreadable data, duplicate titles and invalid entries leave other presets 
     bad.push({...first,title:'坏数据 '+bad.length,layout:{captions:item}})
   }
   assert.deepEqual(parsePresets(JSON.stringify([first,...bad,...good.slice(1)])),good)
+})
+
+const site='https://catouse.github.io/microcosmos/'
+
+test('preset links preserve hidden geometry and defaults exactly, independent of the source clip',()=>{
+  const base='https://name:password@example.org/lens/?view=old&token=private#clip=1-90&actions=jets'
+  for(const [species,[view]] of Object.entries(observations)) for(let mask=0;mask<8;mask++) {
+    const p=capturePreset('绿藻 🌱 +#% & /?= 侧栏',inputs(mask),{
+      name:{size:.6,center:{x:0,y:1}},scale:{size:1.6},captions:{size:.95,center:{x:1e-7,y:1/3}}
+    })
+    const link=presetLink(p,species,base),url=new URL(link)
+    assert.ok(link.startsWith('https://example.org/lens/?seed=26&view='+view+'#preset='))
+    assert.ok(!/password|private|clip=|actions=|jets/.test(link))
+    assert.equal(readClip(url),null)
+    const decoded=readPreset(url.hash)
+    assert.deepEqual(decoded,p)
+    assert.equal(presetLink(decoded,species,link),link)
+    const target=inputs(7-mask),layout={}
+    applyPreset(decoded,target,layout)
+    assert.deepEqual(capturePreset(p.title,target,layout),p)
+  }
+})
+
+test('offline shares use the public site and only include fields from the selected preset',()=>{
+  const p=capturePreset('藻'.repeat(32),inputs(0),{})
+  const link=presetLink({...p,debug:'private'},'daphnia','file:///some/local/file.html')
+  assert.ok(link.startsWith(site+'?seed=26&view=filtering#preset='))
+  assert.ok(!link.includes('local') && !link.includes('private'))
+  assert.deepEqual(readPreset(new URL(link).hash),p)
+})
+
+test('damaged or partial links never load a partial layout',()=>{
+  const valid='#preset=Demo&name=1_0.9_0.8_0.28&scale=0&captions=1_1.25&v=1'
+  assert.equal(readPreset(valid).title,'Demo')
+  for(let i=0;i<valid.length;i++) assert.equal(readPreset(valid.slice(0,i)),null)
+  for(const raw of ['#clip=0-120',valid+'&scale=1',valid.replace('&scale=0',''),
+    valid.replace('v=1','v=2'),valid.replace('Demo','+'),valid.replace('Demo','%00'),
+    valid.replace('Demo','x'.repeat(33)),valid.replace('Demo','x'.repeat(2000))]) {
+    assert.equal(readPreset(raw),null)
+  }
+  for(const bad of ['','2','true','0_','1_1_0','1_0.55','1_1.65','1_0.81','1_NaN',
+    '1_1_0_1_2','1_1_-0.1_0','1_1_0_1.1','1_1_0_','1_1_Infinity_0','0_1_0_+']) {
+    assert.equal(readPreset(valid.replace('scale=0','scale='+bad)),null)
+  }
 })

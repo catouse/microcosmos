@@ -1,8 +1,8 @@
 import type {Boxes, Layout, Note} from './annotations.ts'
-import {bindAnnotationPresets} from './annotationPresets.ts'
+import {bindAnnotationPresets, type Preset} from './annotationPresets.ts'
 import {clamp} from './sim.ts'
 
-export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,HTMLInputElement>,changed:()=>void) {
+export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,HTMLInputElement>,changed:()=>void,share:(p:Preset)=>void) {
   const panel=document.getElementById('annotations')!
   const toggle=document.getElementById('annotate')!
   const choices=document.getElementById('noteChoices')!
@@ -16,7 +16,7 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,H
     show(false)
     changed()
     toggle.focus({preventScroll:true})
-  })
+  },share)
   let selected:Note|undefined
   let boxes:Boxes={}
   let drag:{id:number,x:number,y:number,original:Layout[Note]}|undefined
@@ -32,7 +32,7 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,H
     for(const b of buttons) b.ariaPressed=String(b.dataset.note===key)
     choices.hidden=!!key
     tools.hidden=!key
-    presets.hidden=true
+    presets.menu.hidden=true
     if(key) {
       tools.querySelector('label')!.textContent=titles[key]+'大小'
       size.value=String(Math.round((layout[key]?.size??1)*100))
@@ -41,7 +41,12 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,H
     panel.hidden=!open
     toggle.setAttribute('aria-expanded',String(open))
   }
-  toggle.onclick=()=>show(!!panel.hidden || !!selected)
+  function receive(p:Preset) {
+    show(true)
+    if(!presets.receive(p)) show(false)
+    changed()
+  }
+  toggle.onclick=()=>show(!!panel.hidden || !!selected || presets.offering)
   choices.onchange=changed
   size.oninput=()=>{
     if(!selected) return
@@ -118,5 +123,6 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,H
       b.style.height=box.height+8+'px'
     }
   }
-  return {layout,show,update,get dragging(){return !!drag || !!selected && size.matches(':active')}}
+  return {layout,show,receive,update,get offering(){return presets.offering},
+    get dragging(){return !!drag || !!selected && size.matches(':active')}}
 }

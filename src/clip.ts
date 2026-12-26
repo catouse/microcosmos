@@ -81,12 +81,18 @@ function unpack(text:string|null,until:number) {
   return recording
 }
 
+export function observationUrl(base:string,species:Species,seed:number) {
+  let url=new URL(base)
+  if(!/^https?:$/.test(url.protocol)) url=new URL(site)
+  url.username=url.password=''
+  url.search=new URLSearchParams({seed:String(seed),view:observations[species][0]}).toString()
+  url.hash=''
+  return url
+}
+
 export function clipLink(c:Clip,base:string) {
   if(c.tick+c.end>maxTicks) throw Error('Observation too long')
-  const url=new URL(base)
-  if(!/^https?:$/.test(url.protocol)) return clipLink(c,site)
-  url.username=url.password=''
-  url.search=new URLSearchParams({seed:String(c.seed),view:observations[c.species][0]}).toString()
+  const url=observationUrl(base,c.species,c.seed)
   const data=new URLSearchParams({clip:c.start+'-'+c.end,speed:String(c.speed)})
   if(c.alpha) data.set('alpha',String(c.alpha))
   if(c.rail!==initialSpan(c.species)) data.set('rail',String(c.rail))

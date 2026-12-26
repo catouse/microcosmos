@@ -90,24 +90,27 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
 }
 #openPresets svg,#notePresets svg { width:16px; height:16px; }
 #notePresets { width:min(280px,calc(100vw - 32px)); font-size:13px; }
-.presetBar,.presetBar>div,#presetForm,#presetList>div {
+.presetBar,.presetBar>div,#presetForm,#presetList>div,#presetOffer {
   display:flex; align-items:center; justify-content:space-between; gap:4px;
 }
-.presetBar>div,#presetForm,#presetList button:first-child { flex:1; min-width:0; }
+.presetBar>div,#presetForm,#presetList button:first-child,#useShared { flex:1; min-width:0; }
 #notePresets button { padding:0 10px; }
-#notePresets #presetBack,#presetList button:last-child { min-width:34px; padding:0; }
+#notePresets :is(#presetBack,#closeShared),#presetList button:not(:first-child) { min-width:34px; padding:0; }
 #newPreset,#presetList [aria-current] { color:var(--accent); }
+#presetOffer #useShared {
+  white-space:pre-wrap; overflow-wrap:anywhere; text-align:left; line-height:1.25; justify-content:flex-start;
+}
 #notePresets #presetName {
   flex:1; min-width:0; height:30px; padding:0 8px; font-size:14px; user-select:text; -webkit-user-select:text;
   border:1px solid #d2ffa161; background:#061b14; border-radius:9px; cursor:text; outline-offset:0;
 }
-#presetForm button { background:var(--accent); color:#133222; }
+#presetForm button,#presetOffer #saveShared { background:var(--accent); color:#133222; }
 #confirmPreset,#presetError { color:#ffb6a1; }
 #presetError { display:block; padding:6px 12px; }
 #presetList { max-height:min(30vh,180px); overflow-y:auto; overscroll-behavior:contain; }
 #presetList>div { border-top:1px solid #d2ffa121; }
 #presetList button:first-child { justify-content:space-between; padding-left:14px; }
-#presetList button:last-child { color:#d3e4d9bd; }
+#presetList button:not(:first-child) { color:#d3e4d9bd; }
 #presetList span,#presetConfirm span {
   white-space:pre-wrap; overflow-wrap:anywhere; text-align:left; line-height:1.4; padding:5px 0;
 }
@@ -534,7 +537,9 @@ dialog .heading h2 { font-size:23px; }
   }
   #annotations label,#openPresets,#notePresets button { min-height:40px; }
   #notePresets #presetName { font-size:16px; height:36px; }
-  #annotations:has(#notePresets:not([hidden]) #presetList:not([hidden])) { bottom:max(10px,env(safe-area-inset-bottom)); }
+  #annotations:has(#notePresets:not([hidden]) :is(#presetList,#closeShared):not([hidden])) {
+    bottom:max(10px,env(safe-area-inset-bottom));
+  }
   header:has(#annotations:not([hidden])) ~ #subjects { visibility:hidden; }
 }
 @media (max-width:720px) and (min-height:621px), (max-width:520px) {

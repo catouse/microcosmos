@@ -11,6 +11,7 @@ import {clipLink, observations, openClip, readClip} from './clip.ts'
 import {encodeSelection, supportsVideo, type Format} from './export.ts'
 import {annotate, type Bounds} from './annotations.ts'
 import {bindAnnotationEditor} from './annotationEditor.ts'
+import {presetLink, readPreset} from './annotationPresets.ts'
 import type {Moment} from './moments.ts'
 import {bindTimeline} from './timeline.ts'
 
@@ -27,7 +28,8 @@ const withScale = $<HTMLInputElement>('#withScale')
 const withCaptions = $<HTMLInputElement>('#withCaptions')
 let previewState:{bounds:Bounds,scale:number,cue?:Moment}|undefined
 let notesDirty=false
-const editor=bindAnnotationEditor(canvas,{name:withName,scale:withScale,captions:withCaptions},()=>{notesDirty=true})
+const editor=bindAnnotationEditor(canvas,{name:withName,scale:withScale,captions:withCaptions},
+  ()=>{notesDirty=true},p=>copyLink(presetLink(p,camera.follow!.species,location.href),'预设'))
 let exporting:AbortController|null=null
 const zoom = $<HTMLInputElement>('#zoom')
 const slider = $<HTMLInputElement>('#adjustValue')
@@ -330,7 +332,7 @@ function toggleLoop() {
   p.select(start,start+length)
   jump(start,true)
 }
-async function shareClip() {
+function shareClip() {
   const clip=playback?.clip
   if(!clip) return
   let url:string
@@ -340,11 +342,16 @@ async function shareClip() {
     notify('观察记录过长，无法生成片段链接')
     return
   }
+  copyLink(url,'片段')
+}
+async function copyLink(url:string,kind:'片段'|'预设') {
   try {
     await navigator.clipboard.writeText(url)
-    notify('片段链接已复制')
+    notify(kind+'链接已复制')
   } catch {
     const input=$<HTMLInputElement>('#linkDialog input')
+    $('#linkTitle').textContent='手动复制'+kind+'链接'
+    input.ariaLabel=kind+'链接'
     input.value=url
     linkDialog.showModal()
     input.select()
@@ -692,7 +699,9 @@ function controls() {
     if(!(e.target as HTMLElement).closest('#adjust')) closePanel()
     dismissAnnotations(e)
   })
-  document.addEventListener('focusin',dismissAnnotations)
+  // A link opens the save prompt without taking focus. Tab must be able to
+  // cross the preceding toolbar buttons to reach it.
+  document.addEventListener('focusin',e=>{if(!editor.offering) dismissAnnotations(e)})
   // A mouse click should leave Space available for pausing. Tab retains native button activation.
   document.addEventListener('click',e=>{
     if(e.detail && document.activeElement instanceof HTMLButtonElement && !help.open) document.activeElement.blur()
@@ -703,7 +712,7 @@ function controls() {
       if(e.key==='Escape') loading.click()
       return
     }
-    if(!annotations.hidden) {
+    if(!annotations.hidden && (!editor.offering || e.key==='Escape')) {
       if(e.key==='Escape') {
         editor.show(false)
         button('annotate').focus({preventScroll:true})
@@ -734,7 +743,8 @@ function controls() {
   })
   window.addEventListener('resize',sizes)
   window.addEventListener('hashchange',e=>{
-    if(location.hash.startsWith('#clip=') || new URL(e.oldURL).hash.startsWith('#clip=')) location.reload()
+    const shared=/^#(clip|preset)=/
+    if(shared.test(location.hash) || shared.test(new URL(e.oldURL).hash)) location.reload()
   })
   document.addEventListener('visibilitychange',()=>{last=frames=0;dirty=true})
   pointerInput()
@@ -839,6 +849,20 @@ async function loadClip() {
   }
 }
 
+function loadPreset() {
+  const p=readPreset(location.hash)
+  if(!p || !playback) {
+    notify('预设链接无效')
+    return
+  }
+  // Start at a real cue so a captions-only preset is visible immediately.
+  while(!playback.moments.length && playback.position<playback.end) playback.advance()
+  const start=playback.moments[0]?.frame??0
+  playback.select(start,start+2/STEP)
+  jump(start,true)
+  editor.receive(p)
+}
+
 async function start() {
   controls()
   const image=$<HTMLImageElement>('#lotus')
@@ -855,6 +879,7 @@ async function start() {
   const entry=params.get('view')
   const shared=location.hash.startsWith('#clip=') && await loadClip()
   if(!shared && entry) choose(entry)
+  if(location.hash.startsWith('#preset=')) loadPreset()
   requestAnimationFrame(frame)
 }
 start().catch(error=>{

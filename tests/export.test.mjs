@@ -210,6 +210,26 @@ test('moving or resizing a single note keeps the others stable, including across
   assert.deepEqual(render('滤毛截住藻细胞'),initial)
 })
 
+test('a desktop preset fitted to a short screen keeps distinct rows clear without moving its anchors',()=>{
+  const layout={name:{size:.9,center:{x:.8,y:.28}},scale:{size:1.25,center:{x:.8,y:.45}},
+    captions:{size:.8,center:{x:.8,y:.76}}}
+  const saved=structuredClone(layout)
+  const cue={label:'截留',description:'滤毛截住藻细胞'}
+  const bounds={top:127,bottom:232,rail:{left:489,top:154,bottom:196}}
+  const view={width:568,height:320,scale:3.5}
+  const options={name:['水蚤','Daphnia'],scale:true,captions:true,bounds,layout}
+  const {boxes}=renderNotes(view,options,cue)
+  assert.ok(boxes.name.y+boxes.name.height<=boxes.scale.y)
+  assert.ok(boxes.scale.y+boxes.scale.height<=boxes.captions.y)
+  assert.ok(boxes.scale.x+boxes.scale.width<=bounds.rail.left)
+  assert.deepEqual(renderNotes(view,options,cue,640,360).boxes,boxes)
+  assert.deepEqual(layout,saved)
+  const desktop=renderNotes({width:1280,height:720,scale:4.73},{...options,bounds:{top:155,bottom:595}},cue)
+  for(const [key,box] of Object.entries(desktop.boxes)) {
+    assert.ok(Math.abs(box.y+box.height/2-saved[key].center.y*720)<.001)
+  }
+})
+
 test('offscreen drags, changing captions and reframing respect the picture edges and zoom controls',()=>{
   const cue={label:'引流',description:'胸肢扇动，水流带入绿藻'}
   for(const [width,height,top,bottom,left] of [[390,844,202,645,278],[568,320,125,230,489],[1280,720,155,595,1135]]){
