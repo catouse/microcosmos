@@ -1,5 +1,5 @@
 import {Mesh, VACUOLE, GLASS, PIGMENT, FLESH, SHELL, CHLOROPLAST, BLOOM, type Knot} from './mesh.ts'
-import {TAU, random, smooth, clawTarget, interpolate, mealAge, daphniaGut, thoracicLimb, seta, TRANSIT,
+import {TAU, random, smooth, mix, clawTarget, interpolate, mealAge, daphniaGut, thoracicLimb, seta, TRANSIT,
   type Animal, type Pose} from './sim.ts'
 import {pearl, gold, amber, ice, granules, alga, algaAngle} from './plankton.ts'
 
@@ -173,7 +173,7 @@ export function daphnia(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
     g.hair(x,y,x+1,y+3.4,x+3.1+2.1*beat,y+5.25+.94*beat,.35,gold,.72*fine,.14)
     g.ellipse(x,y,.93,.84,0,pearl,.6*fine,VACUOLE)
   }
-  const gape=smooth(3.98,4.57,a.filtering)*(1-smooth(.13,.42,u))
+  const gape=smooth(3.98,4.57,mix(a.previous.filtering,a.filtering,alpha))*(1-smooth(.13,.42,u))
   for(const side of [-1,1]){
     const lip=side*(4.6+3.4*gape+1.1*cos(11.2*t))
     g.loft([[94+side*8,-25,2],[104+side*6,-36,5],[108+lip,-49,4],[105+lip,-57,1]],gold,.93,SHELL)

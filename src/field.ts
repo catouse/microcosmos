@@ -104,7 +104,7 @@ function strand(g: Mesh, t: number, n: number, seed: number) {
 
 export class Field {
   motes: Mote[] = []
-  private drift:()=>number
+  private drift:ReturnType<typeof random>
   constructor(w: World) {
     const rand=random(w.seed*317)
     this.drift=random(w.seed*4781)
@@ -129,6 +129,27 @@ export class Field {
         this.motes.push({...p,z:a.z+(rand()-.5)*89,phase:rand()*TAU,r:.29+rand()**2*.72,
           tone:tints[i%tints.length],kind:5,vx:0,vy:0,source:a})
       }
+    }
+  }
+  // Only position and velocity change. Keep the thousands of immutable
+  // grain sizes, colours and phases in the field, not in every rewind point.
+  snapshot() {
+    const motion=new Float64Array(this.motes.length*5)
+    let i=0
+    for(const d of this.motes) {
+      motion[i++]=d.x; motion[i++]=d.y; motion[i++]=d.z
+      motion[i++]=d.vx; motion[i++]=d.vy
+    }
+    return {motion,seed:this.drift.state}
+  }
+  restore(w:World,{motion,seed}:ReturnType<Field['snapshot']>) {
+    this.drift.state=seed
+    const sources=new Map(w.animals.map(a=>[a.id,a]))
+    let i=0
+    for(const d of this.motes) {
+      d.x=motion[i++]; d.y=motion[i++]; d.z=motion[i++]
+      d.vx=motion[i++]; d.vy=motion[i++]
+      if(d.source) d.source=sources.get(d.source.id)
     }
   }
   private inflow(a:Animal) {
@@ -273,7 +294,7 @@ export class Field {
       if(!visible(pos.x,pos.y,c.size*3)) return
       const k = 1-.19*c.bud
       const angle=algaAngle(c.id,t)
-      const emerging = c.arrival ? smooth(0,.67,(w.tick-c.arrival)*STEP) : 1
+      const emerging = c.arrival ? smooth(0,.67,t-c.arrival*STEP) : 1
       g.transform(pos.x,pos.y,angle,1,pos.z-v.focus,emerging*(a ? 1-smooth(0,.17,mealAge(a,alpha)) : .93))
       alga(g,c.size*k,c.id,!!a,!!c.arrival)
       if(c.bud>0){

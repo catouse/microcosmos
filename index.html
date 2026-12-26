@@ -20,15 +20,23 @@
       </div>
       <div class="tools">
         <button id="guide" class="glass" title="观察指南" aria-label="观察指南"><i data-lucide="book-open"></i><span>观察指南</span></button>
-        <button id="play" class="circle glass" title="暂停" aria-label="暂停"><i data-lucide="pause"></i></button>
+        <button id="play" class="circle glass" title="暂停（空格）" aria-label="暂停" aria-keyshortcuts="Space"><i data-lucide="pause"></i></button>
         <button id="fullscreen" class="circle glass" title="全屏" aria-label="全屏"><i data-lucide="maximize"></i></button>
       </div>
     </header>
 
-    <div id="modes" class="glass" role="group" aria-label="拖动模式" hidden>
-      <button id="stir" aria-pressed="true" title="拖动制造水流"><i data-lucide="waves"></i>水流</button>
-      <button id="advance" hidden title="前进一帧（→）" aria-keyshortcuts="ArrowRight"><i data-lucide="step-forward"></i>下一帧</button>
-      <button id="move" aria-pressed="false" title="拖动平移视野"><i data-lucide="hand"></i>平移</button>
+    <div id="modes" class="glass" hidden>
+      <div id="drag" role="group" aria-label="拖动模式">
+        <button id="stir" aria-pressed="true" aria-label="水流" title="拖动制造水流"><i data-lucide="waves"></i><span>水流</span></button>
+        <button id="advance" hidden title="下一帧（→）" aria-label="下一帧" aria-keyshortcuts="ArrowRight"><i data-lucide="step-forward"></i><span>下一帧</span></button>
+        <button id="move" aria-pressed="false" aria-label="平移" title="拖动平移视野"><i data-lucide="hand"></i><span>平移</span></button>
+        <output id="timecode" aria-label="特写时间" hidden></output>
+      </div>
+      <div id="playback" role="group" aria-label="特写播放" hidden>
+        <button id="previous" title="上一帧（←）" aria-label="上一帧" aria-keyshortcuts="ArrowLeft"><i data-lucide="step-back"></i></button>
+        <button id="speed" aria-keyshortcuts="S"><i data-lucide="gauge"></i><span>1×</span></button>
+        <button id="replay" title="回放本次特写（R）" aria-label="回放" aria-keyshortcuts="R"><i data-lucide="rotate-ccw"></i><span>回放</span></button>
+      </div>
     </div>
 
     <aside id="magnification" aria-label="放大倍率">
@@ -49,7 +57,7 @@
       <div id="feeding">
         <button id="closeup" class="glass" aria-pressed="false"><i data-lucide="scan-eye"></i><span>取食特写</span></button>
         <button id="feed" class="glass"><i data-lucide="circle-dot"></i>投放绿藻</button>
-        <button id="resume" class="glass" hidden><i data-lucide="rotate-ccw"></i>返回现场</button>
+        <button id="resume" class="glass" hidden><i data-lucide="corner-up-left"></i>返回现场</button>
       </div>
     </section>
 
@@ -79,9 +87,10 @@
     <div class="instructions">
       <div><i data-lucide="zoom-in"></i><div><strong>靠近水珠</strong><p>点击水滴进入。滚轮、双指捏合或右侧刻度可连续缩放。点底部「水滴」回到全景。</p></div></div>
       <div><i data-lucide="scan-eye"></i><div><strong>跟拍生物</strong><p>点选生物后开启特写，跟拍轮虫取食、水蚤滤食、水熊虫攀爬或团藻子群体。手动缩放可接管镜头。</p></div></div>
-      <div><i data-lucide="circle-dot"></i><div><strong>观察分裂</strong><p>草履虫的「分裂特写」从已摄食的样本开始。两个子体分开后可重看，点「返回现场」回到原来的水滴。</p></div></div>
+      <div><i data-lucide="gauge"></i><div><strong>慢放与回放</strong><p>特写时点速度或按 S 切换 1×、0.5×、0.25× 和 0.1×。点「回放」或按 R 从头重看，保留原来的划水和投藻。</p></div></div>
+      <div><i data-lucide="step-forward"></i><div><strong>逐帧观察</strong><p>空格暂停或继续。特写时按 ← 或 → 暂停并退回或前进 1/60 秒。暂停时仍可缩放、平移和调焦。Esc 退出跟拍。</p></div></div>
+      <div><i data-lucide="circle-dot"></i><div><strong>观察分裂</strong><p>草履虫的「分裂特写」从已摄食的样本开始。点「返回现场」回到原来的水滴。</p></div></div>
       <div><i data-lucide="waves"></i><div><strong>扰动水流</strong><p>在藻细胞到达口部前快速划过，观察轮虫缩回。切换到「平移」或按住 Shift 拖动可移动视野。</p></div></div>
-      <div><i data-lucide="focus"></i><div><strong>检查细节</strong><p>空格暂停或继续。暂停后点「下一帧」或按 → 逐帧观察，仍可缩放、平移和调焦。Esc 退出跟拍。</p></div></div>
     </div>
   </dialog>
   <script type="module" src="/src/main.ts"></script>

@@ -203,9 +203,9 @@ function contractileVacuole(g:Mesh,x:number,y:number,size:number,side:number,tim
   g.dot(x,y,7.2*k*size,pearl,1,VACUOLE)
 }
 
-export function paramecium(g: Mesh, a: Animal, p: Pose, t: number) {
+export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
   const seed=a.pattern??a.id, rear=rearPattern(a)
-  const split=a.division, length=91+51*split, size=1-.22*split
+  const split=mix(a.previous.division,a.division,alpha), length=91+51*split, size=1-.22*split
   const swell=smooth(.03,.86,split), waist=smooth(.20,1,split), duplication=smooth(.11,.68,split)
   const lobe=(x:number)=>33.5*sqrt(Math.max(0,1-x*x))*(1+.14*x+.037*sin(x*7.3))
   const wave=(x:number,id:number)=>(2.4*sin(x*3.5+t*3+id)+2*sin(x*2.2+1))*(1-smooth(.73,1,Math.abs(x)))

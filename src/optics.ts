@@ -157,7 +157,7 @@ export function microscope(canvas: HTMLCanvasElement, leaf: HTMLImageElement) {
     const n = Math.min(w.eddies.length,6)
     for (let i=0;i<n;i++) {
       const e = w.eddies[w.eddies.length-1-i]
-      waves[4*i]=e.x; waves[4*i+1]=e.y; waves[4*i+2]=e.radius; waves[4*i+3]=(w.tick-e.birth)*STEP
+      waves[4*i]=e.x; waves[4*i+1]=e.y; waves[4*i+2]=e.radius; waves[4*i+3]=Math.max(0,time-e.birth*STEP)
       strength[i]=Math.min(1,Math.hypot(e.vx,e.vy)/320)
     }
     gl.uniform4fv(u.waves,waves)

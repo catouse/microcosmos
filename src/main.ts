@@ -1,11 +1,12 @@
 import './style.css'
 import {createElement, createIcons, BookOpen, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
-  ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, ZoomIn, ScanEye, Focus, StepForward, X} from 'lucide'
+  ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, ZoomIn, ScanEye, Gauge, StepBack, StepForward, CornerUpLeft, X} from 'lucide'
 import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, step, STEP, stir, STRAIN,
   type Animal, type Species, type World} from './sim.ts'
 import {Camera, fieldScale, MAX_ZOOM, toWorld} from './camera.ts'
 import {microscope} from './optics.ts'
 import {Field, speciesDraw} from './field.ts'
+import {Playback} from './playback.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const button = (id:string) => $<HTMLButtonElement>('#'+id)
@@ -21,7 +22,8 @@ const params = new URLSearchParams(location.search)
 let world = createWorld(Number(params.get('seed') || 26) || 26)
 let field = new Field(world)
 let camera = new Camera(), v = camera.view
-let live: {world:World,field:Field,camera:Camera,animal:Animal,alpha:number,fraction:number} | null = null
+let live: {world:World,field:Field,camera:Camera,animal:Animal,alpha:number} | null = null
+let playback:Playback|null=null
 const labels = {
   volvox:['团藻','Volvox'], paramecium:['草履虫','Paramecium'], rotifer:['轮虫','Rotifera'],
   daphnia:['水蚤','Daphnia'], tardigrade:['水熊虫','Tardigrada']
@@ -31,10 +33,9 @@ const observations = {
   tardigrade:['climbing','攀爬特写'], volvox:['colony','子群体特写']
 }
 let display: ReturnType<typeof microscope>
-let paused = false, panMode=false, dirty=true, alpha=0, last=0, fraction=0
+let paused = false, panMode=false, dirty=true, alpha=0, last=0
 let adjustMode: 'light'|'focus'|null = null
 let noticeTimer=0
-const lastMeal=new Map<number,number>()
 let frameQuality=1
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -127,6 +128,7 @@ function status(a:Animal) {
 function travel(to:'pond'|'home'|Animal,closeup=false) {
   closePanel()
   camera.travel(to,reducedMotion.matches,closeup)
+  setPlayback(camera.closeup?new Playback(world,field,camera,alpha):null)
   tooltip.hidden=true
   if(to==='home') setMode(false)
   dirty=true
@@ -134,7 +136,7 @@ function travel(to:'pond'|'home'|Animal,closeup=false) {
 
 function observeDivision(animal:Animal) {
   if(!live) {
-    live={world,field,camera,animal,alpha,fraction}
+    live={world,field,camera,animal,alpha}
     camera=new Camera()
     v=Object.assign(camera.view,v)
     camera.resize(v.width,v.height)
@@ -142,14 +144,15 @@ function observeDivision(animal:Animal) {
   const sample=divisionSample(world.seed,live.animal.id)
   world=sample.world
   field=new Field(world)
-  alpha=1; fraction=last=0
+  alpha=last=0
   travel(sample.subject,true)
 }
 function restore() {
   if(!live) return
   const saved=live
+  setPlayback(null)
   world=saved.world; field=saved.field
-  alpha=saved.alpha; fraction=saved.fraction; last=0
+  alpha=saved.alpha; last=0
   live=null
   return saved
 }
@@ -168,12 +171,15 @@ function resume() {
   tooltip.hidden=true
   dirty=true
 }
-function canReplay(a:Animal) {
-  return !!live && (a!==world.animals[0] || (a.fissions>0 && !a.daughter))
+function needsNewSample(a:Animal) {
+  return !!live && !camera.closeup && (a!==world.animals[0] || (a.fissions>0 && !a.daughter))
 }
 function leave() {
   if(live) choose('pond')
-  else camera.detach()
+  else {
+    camera.detach()
+    setPlayback(null)
+  }
   dirty=true
 }
 function choose(key:string) {
@@ -204,7 +210,11 @@ function updateUI() {
   updateText($('#distance'),scale.label)
   $('#scaleBar').style.width=scale.width+'px'
   $('#dive').hidden=!surface || v.zoom>1.08
-  $('#modes').hidden=v.zoom<1.74
+  $('#modes').hidden=v.zoom<1.74 && !playback
+  if(playback) {
+    button('previous').disabled=!playback.canBack
+    if(paused) updateText($('#timecode'),playback.elapsed(alpha).toFixed(3)+' s')
+  }
   if (key!==lastSelected) {
     for(const b of subjects) b.setAttribute('aria-pressed',String(b.dataset.key===key))
     lastSelected=key
@@ -216,13 +226,13 @@ function updateUI() {
     updateText($('#detail em'),latin)
     updateText($('.activity output'),status(follow))
     const closeup=button('closeup')
-    const repeat=canReplay(follow)
+    const repeat=needsNewSample(follow)
     updateText($('#closeup span'),repeat?'重看分裂':observations[follow.species][1])
-    const active=String(camera.closeup && !repeat)
+    const active=String(camera.closeup)
     if(closeup.ariaPressed!==active) closeup.ariaPressed=active
     button('resume').hidden=!live
     button('feed').hidden=follow.species!=='rotifer' && follow.species!=='daphnia'
-    button('feed').disabled=paused || world.tick-(lastMeal.get(follow.id)??-Infinity)<3*60
+    button('feed').disabled=paused || !!world.feedRequested || world.tick-(follow.lastFeed??-Infinity)<3*60
   }
 }
 
@@ -230,27 +240,73 @@ function togglePlay() {
   paused=!paused
   setMode(panMode)
   const b=button('play')
-  b.title=paused?'继续':'暂停'
-  b.setAttribute('aria-label',b.title)
+  const label=paused?'继续':'暂停'
+  b.title=label+'（空格）'
+  b.setAttribute('aria-label',label)
   b.replaceChildren(createElement(paused? Play:Pause))
   last=0
   dirty=true
 }
+
+function showSpeed() {
+  if(!playback) return
+  const text=playback.speed+'×'
+  updateText($('#speed span'),text)
+  const speed=button('speed')
+  speed.title='播放速度 '+text+'，点击切换（S）'
+  speed.setAttribute('aria-label','播放速度 '+text)
+  speed.classList.toggle('slow',playback.speed<1)
+}
+function changeSpeed() {
+  playback?.cycleSpeed()
+  showSpeed()
+}
+function setPlayback(next:Playback|null) {
+  if(playback===next) return
+  const changed=!!playback!==!!next
+  playback=next
+  showSpeed()
+  if(!changed) return
+  // Keep a single play button and a single step button across both layouts.
+  const play=button('play'), advance=button('advance')
+  $('#playback').hidden=!next
+  if(next) button('speed').before(play,advance)
+  else {
+    button('fullscreen').before(play)
+    button('move').before(advance)
+  }
+  setMode(panMode)
+}
+function replay() {
+  if(!playback || help.open) return
+  playback.replay()
+  alpha=playback.startAlpha
+  if(paused) togglePlay()
+  tooltip.hidden=$('#notice').hidden=true
+  last=0
+  dirty=true
+}
 function advance() {
+  if(playback) return playback.advance()
   step(world)
   field.advect(world)
 }
-function nextFrame() {
-  if(!paused || help.open || v.zoom<1.74) return
-  advance()
-  if(camera.closeup && !camera.flight) camera.update(STEP,alpha)
+function singleFrame(direction:1|-1) {
+  if(help.open || (!playback && (!paused || v.zoom<1.74))) return
+  if(direction===-1 && !playback?.canBack) return
+  if(!paused) togglePlay()
+  if(playback) camera.flight=null
+  if(direction===-1) playback!.back()
+  else advance()
+  tooltip.hidden=true
   dirty=true
 }
 function setMode(pan:boolean) {
   panMode=pan
   const moving=pan || paused
-  button('stir').hidden=paused
-  button('advance').hidden=!paused
+  button('stir').hidden=paused && !playback
+  button('advance').hidden=!paused && !playback
+  $('#timecode').hidden=!paused || !playback
   button('stir').setAttribute('aria-pressed',String(!moving))
   button('move').setAttribute('aria-pressed',String(moving))
   canvas.style.cursor=moving?'grab':'default'
@@ -314,6 +370,7 @@ function clickField(x:number,y:number) {
 function zoomBy(factor:number, x?:number,y?:number) {
   const anchor = x!==undefined && y!==undefined ? toWorld(v,x,y) : null
   const centered = anchor && v.zoom<1.74 && Math.hypot(anchor.x,anchor.y)>RADIUS*.89
+  setPlayback(null)
   camera.zoomTo((camera.flight || camera.closeup?v.zoom:camera.target.zoom)*factor,centered?undefined:x,centered?undefined:y)
   dirty=true
   tooltip.hidden=true
@@ -376,6 +433,7 @@ function pointerInput() {
     if(!dragged && Math.hypot(downX-x,downY-y)<4) return
     dragged=true
     if(panMode || e.shiftKey || e.buttons===2 || paused) {
+      setPlayback(null)
       camera.pan(dx,dy,!!live)
       canvas.style.cursor='grabbing'
     } else {
@@ -386,6 +444,7 @@ function pointerInput() {
         const force=clamp(21/v.scale,8,37)
         stir(world,at.x,at.y,dx*force,-dy*force,clamp(153/v.scale,88,590))
       }
+      playback?.record()
     }
     p.x=x;p.y=y
     dirty=true
@@ -400,7 +459,7 @@ function pointerInput() {
 }
 
 function controls() {
-  createIcons({icons:{BookOpen,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,ZoomIn,ScanEye,Focus,StepForward,X}})
+  createIcons({icons:{BookOpen,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
   for(let i=0;i<=35;i++){
     const tick=document.createElement('i')
     tick.style.bottom=i/35*100+'%'
@@ -416,7 +475,10 @@ function controls() {
   }
   button('dive').onclick=()=>travel('pond')
   button('play').onclick=togglePlay
-  button('advance').onclick=nextFrame
+  button('previous').onclick=()=>singleFrame(-1)
+  button('advance').onclick=()=>singleFrame(1)
+  button('replay').onclick=replay
+  button('speed').onclick=changeSpeed
   button('stir').onclick=()=>setMode(false)
   button('move').onclick=()=>setMode(true)
   button('light').onclick=()=>showPanel('light')
@@ -426,20 +488,20 @@ function controls() {
   button('closeup').onclick=()=>{
     const a=camera.follow
     if(!a) return
-    if(a.species==='paramecium' && (!live || canReplay(a))) observeDivision(a)
+    if(a.species==='paramecium' && (!live || needsNewSample(a))) observeDivision(a)
     else travel(a,!camera.closeup)
   }
   button('resume').onclick=resume
   button('feed').onclick=()=>{
     if(!paused && camera.follow) {
-      lastMeal.set(camera.follow.id,world.tick)
       world.feedRequested=camera.follow
+      playback?.record()
       notify('已放入一颗绿藻')
     }
   }
   button('plus').onclick=()=>zoomBy(1.6)
   button('minus').onclick=()=>zoomBy(1/1.6)
-  zoom.oninput=()=>{camera.zoomTo(MAX_ZOOM**(zoom.valueAsNumber/1000));dirty=true}
+  zoom.oninput=()=>{setPlayback(null);camera.zoomTo(MAX_ZOOM**(zoom.valueAsNumber/1000));dirty=true}
   button('leave').onclick=leave
   const fullscreen=button('fullscreen')
   fullscreen.hidden=!document.fullscreenEnabled
@@ -473,29 +535,34 @@ function controls() {
       if(!e.repeat) togglePlay()
     }
     if(e.target instanceof HTMLInputElement) return
-    if(e.key==='ArrowRight' && paused) {e.preventDefault();nextFrame()}
+    if(e.key==='ArrowRight' && (paused || playback)) {e.preventDefault();singleFrame(1)}
+    if(playback) {
+      if(e.key==='ArrowLeft') {e.preventDefault();singleFrame(-1)}
+      if(!e.repeat && e.code==='KeyS') changeSpeed()
+      if(!e.repeat && e.code==='KeyR') replay()
+    }
     if(e.key==='=' || e.key==='+') zoomBy(1.4)
     if(e.key==='-') zoomBy(1/1.4)
     if(e.key==='Home') choose('home')
   })
   window.addEventListener('resize',sizes)
-  document.addEventListener('visibilitychange',()=>{last=0;dirty=true})
+  document.addEventListener('visibilitychange',()=>{last=frames=0;dirty=true})
   pointerInput()
 }
 
 let frames=0, windowStart=0
 function frame(now:number) {
   if(live && !camera.follow) restore()
-  const dt=last ? clamp((now-last)/1000,0,.16) : STEP
+  const dt=last ? clamp((now-last)/1000,0,.16) : 0
   last=now
   const freeze=paused || help.open
-  if(!freeze) {
-    fraction+=dt
-    while(fraction>=STEP) {
+  if(freeze) frames=0
+  else {
+    alpha+=dt*(playback?.speed??1)/STEP
+    while(alpha>=1) {
       advance()
-      fraction-=STEP
+      alpha-=1
     }
-    alpha=fraction/STEP
   }
   const t=camera.target
   const moving=camera.flight || (!camera.closeup &&
@@ -519,7 +586,7 @@ function frame(now:number) {
         if(nq!==frameQuality){frameQuality=nq;sizes()}
         frames=0
       }
-    } else frames=0
+    }
   }
   requestAnimationFrame(frame)
 }
@@ -532,6 +599,9 @@ async function start() {
   display=microscope(canvas,image)
   portraits()
   sizes()
+  // Interpolation starts at the previous pose. Prepare the first pair before
+  // a deep link records frame zero, so the first single step visibly moves.
+  advance()
   canvas.addEventListener('webglcontextlost',e=>{ e.preventDefault() })
   canvas.addEventListener('webglcontextrestored',()=>{display=microscope(canvas,image);dirty=true})
   const entry=params.get('view')

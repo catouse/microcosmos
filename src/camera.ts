@@ -147,7 +147,8 @@ function clawFrame(a:Animal,alpha:number,v:View) {
   return {...at,z:p.z+5*s,zoom:magnification(v,w,h)}
 }
 
-function closeFrame(a:Animal,alpha:number,v:View) {
+type Framing = XY & {z:number,zoom:number}
+function closeFrame(a:Animal,alpha:number,v:View):Framing {
   switch(a.species) {
     case 'rotifer':return mealFrame(a,alpha,v)
     case 'paramecium':return divisionFrame(a,alpha,v)
@@ -162,17 +163,22 @@ function closeFrame(a:Animal,alpha:number,v:View) {
   }
 }
 
+function track(a:Animal,v:View) {
+  return {previous:closeFrame(a,0,v),current:closeFrame(a,1,v),
+    velocity:{x:0,y:0,zoom:0},age:a.age,width:v.width,height:v.height}
+}
+
 export class Camera {
   view: View = {x:0,y:0,zoom:1,scale:1,width:1,height:1,axis:.45,focus:0,light:1}
   follow: Animal | null = null
-  closeup = false
+  path: ReturnType<typeof track> | null = null
+  get closeup() { return !!this.path }
   offset: XY = {x:0,y:0}
   focusOffset = 0
   focusGoal = 0
   target = {x:0,y:0,zoom:1}
   flight: {from:XY & {zoom:number,focus:number},time:number,duration:number,pullback:number,same:boolean} | null = null
   private autoFit = false
-  private velocity = {x:0,y:0,zoom:0}
   private lastAlpha = 1
   private surfaceAxis = .459
   private fieldAxis = .459
@@ -187,9 +193,9 @@ export class Camera {
     const reserved=compact?139:portrait?246:202
     this.surfaceAxis = clamp((height-reserved-.97*radius)/height,.324,this.fieldAxis)
     if(this.follow && this.autoFit && resized) {
-      if(this.closeup && !this.flight) {
-        v.zoom=this.target.zoom=closeFrame(this.follow,this.lastAlpha,v).zoom
-        this.velocity.zoom=0
+      if(this.closeup) {
+        this.trackStep()
+        if(!this.flight) v.zoom=this.target.zoom=this.framing(this.lastAlpha).zoom
       } else this.target.zoom=framing(this.follow,width,height)
     }
     this.updateOptics()
@@ -203,13 +209,12 @@ export class Camera {
     const v=this.view
     const same=to===this.follow
     this.follow=typeof to==='object'?to:null
-    this.closeup=closeup && !!this.follow
-    this.velocity={x:0,y:0,zoom:0}
+    this.path=closeup && this.follow ? track(this.follow,v) : null
     this.autoFit=!!this.follow
     if(!same) this.focusOffset=0
     this.offset={x:0,y:0}
     const end=this.follow
-      ? this.closeup ? closeFrame(this.follow,this.lastAlpha,v) :
+      ? this.closeup ? this.framing(this.lastAlpha) :
         {...aim(this.follow,this.lastAlpha,this.offset),zoom:framing(this.follow,v.width,v.height)}
       : to==='pond' ? pondFrame(v.width,v.height) : {x:0,y:0,zoom:1}
     const {x,y,zoom}=end
@@ -225,7 +230,7 @@ export class Camera {
   }
   detach() {
     this.follow=null
-    this.closeup=false
+    this.path=null
     this.autoFit=false
     this.flight=null
     this.offset={x:0,y:0}
@@ -235,7 +240,7 @@ export class Camera {
   // Manual zoom takes over from the current visual centre, including any lag.
   private stopCloseup() {
     if(!this.closeup || !this.follow) return
-    this.closeup=false
+    this.path=null
     this.autoFit=false
     const at=aim(this.follow,this.lastAlpha,this.offset)
     this.target={x:at.x,y:at.y,zoom:this.view.zoom}
@@ -279,14 +284,41 @@ export class Camera {
     this.view.x+=this.target.x-x
     this.view.y+=this.target.y-y
   }
-  // A critically damped response rounds the start of a new capture and a
-  // sudden release without overshooting the retracting head.
-  private ease(key:'x'|'y'|'zoom',rate:number,dt:number) {
-    const d=this.view[key]-this.target[key]
-    const slope=this.velocity[key]+rate*d
-    const decay=Math.exp(-dt*rate)
-    this.velocity[key]=(this.velocity[key]-rate*slope*dt)*decay
-    this.view[key]=this.target[key]+(d+slope*dt)*decay
+  // Advance the damped tracking path on the same clock as the subject.
+  // Rendering extra frames in slow motion must not change the camera lag.
+  trackStep() {
+    const a=this.follow, path=this.path, v=this.view
+    if(!path || !a) return
+    if(path.width!==v.width || path.height!==v.height) {
+      // The point being followed is in specimen coordinates. Reproject only
+      // the magnification, retaining the lag of the lens through a rotation.
+      const old={...v,width:path.width,height:path.height}
+      const ratio=closeFrame(a,1,v).zoom/closeFrame(a,1,old).zoom
+      path.previous.zoom=clamp(path.previous.zoom*ratio,3.68,MAX_ZOOM)
+      path.current.zoom=clamp(path.current.zoom*ratio,3.68,MAX_ZOOM)
+      path.velocity.zoom*=ratio
+      path.width=v.width; path.height=v.height
+    }
+    if(path.age===a.age) return
+    const p=path.previous=path.current
+    const target=closeFrame(a,1,v)
+    const ease=(key:'x'|'y'|'zoom',rate:number)=>{
+      const d=p[key]-target[key]
+      const slope=path.velocity[key]+rate*d
+      const decay=Math.exp(-STEP*rate)
+      path.velocity[key]=(path.velocity[key]-rate*slope*STEP)*decay
+      return target[key]+(d+slope*STEP)*decay
+    }
+    const rate=a.species==='rotifer' ? (a.alarm && a.swallowed ? 23:14) :
+      a.species==='daphnia' && !a.prey ? 11 : a.alarm ? 34:22
+    path.current={x:ease('x',rate),y:ease('y',rate),
+      zoom:ease('zoom',a.species==='daphnia'?8:a.alarm?21:a.species==='paramecium'?16:10),
+      z:mix(p.z,target.z,1-Math.exp(-STEP*16))}
+    path.age=a.age
+  }
+  private framing(alpha:number) {
+    const {previous:p,current:q}=this.path!
+    return {...interpolate(p,q,alpha),zoom:mix(p.zoom,q.zoom,alpha)}
   }
   update(dt:number,alpha:number,hold=false) {
     const v=this.view,a=this.follow,t=this.target
@@ -295,7 +327,8 @@ export class Camera {
     if(a) {
       if (this.autoFit && a.species==='paramecium') t.zoom=framing(a,v.width,v.height)
       const x=t.x, y=t.y
-      const close=this.closeup ? closeFrame(a,alpha,v) : null
+      if(this.closeup) this.trackStep()
+      const close=this.closeup ? this.framing(alpha) : null
       const p=close || aim(a,alpha,this.offset)
       if(close) t.zoom=close.zoom
       t.x=p.x; t.y=p.y
@@ -305,7 +338,7 @@ export class Camera {
     }
     // A paused optical section must not keep settling towards a moving
     // subject. Apply only changes from the focus control until the next step.
-    if(hold && a && !this.flight) v.focus+=focus-this.focusGoal
+    if(hold && a && !this.flight && !this.closeup) v.focus+=focus-this.focusGoal
     this.focusGoal=focus
     const f=this.flight
     if(f) {
@@ -318,14 +351,7 @@ export class Camera {
       v.focus=mix(f.from.focus,focus,q)
       if(q===1) this.flight=null
     } else if(this.closeup) {
-      if(!hold) {
-        const rate=a?.species==='rotifer' ? (a.alarm && a.swallowed ? 23:14) :
-          a?.species==='daphnia' && !a.prey ? 11 : a?.alarm ? 34:22
-        this.ease('x',rate,dt)
-        this.ease('y',rate,dt)
-        this.ease('zoom',a?.species==='daphnia'?8:a?.alarm?21:a?.species==='paramecium'?16:10,dt)
-        v.focus=mix(v.focus,focus,1-Math.exp(-dt*16))
-      }
+      v.x=t.x; v.y=t.y; v.zoom=t.zoom; v.focus=focus
     } else {
       const k=1-Math.exp(-dt*16)
       const lerp=(x:number,y:number) => Math.abs(x-y)<.00012 ? y : mix(x,y,k)

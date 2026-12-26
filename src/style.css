@@ -113,10 +113,22 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
 #feeding button { padding:8px 13px; font-size:13px; border-radius:22px; white-space:nowrap; }
 #feeding svg { width:15px; height:15px; color:var(--accent); }
 #closeup[aria-pressed=true] { border-color:#cbffa67a; background:#254332cf; color:var(--accent); }
-#modes { white-space:nowrap; width:max-content; position:absolute; top:max(27px, 4.1vh); transform:translateX(-50%); left:50%; padding:4px; border-radius:30px; display:flex; gap:2px; background:rgba(2,18,17,.46); }
+#modes { white-space:nowrap; width:max-content; position:absolute; top:max(27px, 4.1vh); transform:translateX(-50%); left:50%; padding:4px; border-radius:30px; display:flex; align-items:center; background:rgba(2,18,17,.54); }
+#drag,#playback { position:relative; display:flex; align-items:center; gap:2px; }
 #modes button { border-radius:24px; padding:9px 16px; font-size:13px; gap:7px; }
 #modes button svg { width:17px; height:17px; }
 #modes button[aria-pressed=true] { background:rgba(209,255,165,.17); color:var(--accent); }
+#playback { margin-left:7px; padding-left:8px; }
+#playback::before { content:""; position:absolute; left:0; height:19px; width:1px; background:#eefff138; }
+#playback button { width:38px; height:36px; padding:0; gap:6px; }
+#playback #play { background:rgba(219,255,194,.16); color:var(--accent); border:0; box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none; }
+#playback #play svg { fill:currentColor; width:16px; height:16px; }
+#playback #speed { width:82px; font:500 13px var(--number); letter-spacing:0; }
+#playback .slow { color:var(--accent); }
+#playback #replay { width:78px; }
+#playback #advance span { display:none; }
+#drag:has(#timecode:not([hidden])) button { visibility:hidden; }
+#timecode { position:absolute; width:100%; text-align:center; font:500 13px var(--number); color:var(--accent); }
 #notice,#hoverName { position:absolute; pointer-events:none; font-size:13px; padding:8px 14px; border-radius:20px; white-space:nowrap; background:rgba(3,23,18,.7); }
 #notice { left:50%; transform:translateX(-50%); bottom:calc(var(--base) + var(--thumb) + 62px); }
 dialog {
@@ -138,6 +150,7 @@ dialog .heading h2 { font-size:23px; }
   #dive:hover { background-color:#112e1bc7; }
   #subjects button:hover .sample { transform:translateY(-4px); border-color:#edffd4; }
   #subjects button:hover,#adjust button:hover { color:#edffdb; }
+  #modes button:not(:disabled):not([aria-pressed=true]):hover { background-color:#effff020; color:var(--accent); }
 }
 @media (max-width:930px) {
   :root { --edge:22px; --thumb:49px; }
@@ -229,6 +242,27 @@ dialog .heading h2 { font-size:23px; }
   #modes { top:69px; }
   #settings { width:213px; }
   #guide,.tools .circle { width:34px; height:34px; }
+}
+@media (max-width:720px), (max-height:620px) and (max-width:800px) {
+  #modes:has(#playback:not([hidden])) #drag button { width:38px; height:36px; padding:0; }
+  #modes:has(#playback:not([hidden])) #drag span,#replay span { display:none; }
+  #playback #replay { width:38px; }
+  #playback #speed { width:74px; font-size:12px; }
+  #timecode { font-size:11px; }
+}
+@media (max-height:620px) and (min-width:521px) {
+  #playback button { height:30px; }
+  #modes:has(#playback:not([hidden])) #drag button { height:30px; }
+}
+@media (max-width:365px), (min-width:521px) and (max-width:700px) and (max-height:620px) {
+  #playback { margin-left:3px; padding-left:4px; }
+  #modes:has(#playback:not([hidden])) #drag button,#playback button,#playback #replay { width:34px; }
+  #playback #speed { width:52px; }
+  #speed svg { display:none; }
+  #timecode { font-size:10px; }
+}
+@media (min-width:521px) and (max-width:640px) and (max-height:620px) {
+  #app:has(#playback:not([hidden])) .identity div { display:none; }
 }
 @media (prefers-reduced-motion:reduce) {
   #dive svg { animation:none; }

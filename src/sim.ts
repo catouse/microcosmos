@@ -12,13 +12,14 @@ export function smooth(a: number, b: number, v: number) {
 }
 
 export function random(seed: number) {
-  let i = seed >>> 0
-  return () => {
-    i = (i + 0x6d2b79f5) | 0
+  const next = () => {
+    const i = next.state = (next.state + 0x6d2b79f5) | 0
     let j = Math.imul(i ^ (i >>> 15), 1 | i)
     j ^= j + Math.imul(j ^ (j >>> 7), 61 | j)
     return ((j ^ (j >>> 14)) >>> 0) / 4294967296
   }
+  next.state = seed >>> 0
+  return next
 }
 
 export type XY = { x: number, y: number }
@@ -28,7 +29,7 @@ export interface Animal extends Pose {
   id: number
   species: Species
   size: number
-  previous: Pose
+  previous: Pose & {division:number,filtering:number}
   anchor: Pose
   vx: number
   vy: number
@@ -40,6 +41,7 @@ export interface Animal extends Pose {
   daughter: Animal | null
   age: number
   meals: number
+  lastFeed?: number
   prey: Cell | null
   filtering: number
   swallowed: number
@@ -63,7 +65,7 @@ export type SimEvent = { tick: number, kind: EventKind, actor: number, cell: num
 export type World = {
   tick: number
   seed: number
-  random: () => number
+  random: ReturnType<typeof random>
   nextId: number
   animals: Animal[]
   cells: Cell[]
@@ -105,7 +107,7 @@ export function daughterColony(phase:number,i:number) {
 
 function addAnimal(w: World, species: Species, x: number, y: number, z: number, a: number, size = 1) {
   const p = { x, y, z, a, phase: w.random() * TAU, contraction: 0 }
-  const animal: Animal = { ...p, id: w.nextId++, species, size, previous: { ...p }, anchor: { ...p },
+  const animal: Animal = { ...p, id: w.nextId++, species, size, previous: { ...p,division:0,filtering:0 }, anchor: { ...p },
     vx: 0, vy: 0, alarm: 0, escape: 0, division: 0, fissions:0, daughter: null, age: 0, meals: 0, prey: null, filtering:0, swallowed: 0, entry: {x:0,y:0}, rest: 0 }
   w.animals.push(animal)
   return animal
@@ -425,6 +427,7 @@ export function clawTarget(a: Animal, p: Pose, i: number, near: boolean, t: numb
 function move(w: World, a: Animal, t: number) {
   const p = a.previous, h = a.anchor
   p.x = a.x; p.y = a.y; p.z = a.z; p.a = a.a; p.phase = a.phase; p.contraction = a.contraction
+  p.division=a.division; p.filtering=a.filtering
   a.age += STEP
   if (a.daughter && a.age > 3.4) a.daughter=null
   a.rest = Math.max(0, a.rest - STEP)
@@ -514,7 +517,7 @@ function move(w: World, a: Animal, t: number) {
         a.x += Math.cos(a.a) * 71 * a.size; a.y += Math.sin(a.a) * 71 * a.size
         a.daughter=daughter; a.fissions++
         a.size *= .78
-        a.age = 0; a.meals = 0; a.division = 0
+        a.age = 0; a.meals = 0; a.division = p.division = 0
         record(w, 'split', a.id, daughter.id)
       }
     }
@@ -594,6 +597,7 @@ export function step(w: World) {
   w.planktonSupply-=STEP
   const main=w.animals[0], flea=w.animals[3]
   const request=w.feedRequested===true?main:w.feedRequested
+  if(request) request.lastFeed=w.tick-1
   if(main.species==='rotifer' && (request===main ||
     (w.supply<=0 && !main.rest && !main.prey && !main.alarm && main.contraction<.075))) release(w,main)
   if(flea?.species==='daphnia' && (request===flea ||
