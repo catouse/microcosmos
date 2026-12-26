@@ -72,6 +72,17 @@ function sameLayout(a:AnnotationLayout,b:AnnotationLayout) {
   })
 }
 
+// Clip URLs carry no preset name. Reuse an identical local layout or suggest
+// a free name without replacing a different layout from the same specimen.
+export function clipPreset(clip:Preset,presets:Preset[]):Preset {
+  const match=presets.find(p=>sameLayout(p,clip))
+  if(match) return match
+  const titles=new Set(presets.map(p=>p.title))
+  let title=clip.title
+  for(let n=2;titles.has(title);n++) title=clip.title+' '+n
+  return {...clip,title}
+}
+
 export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>void,share:(p:Preset)=>void) {
   const get=(id:string)=>document.getElementById(id)!
   const menu=get('notePresets'),choices=get('noteChoices'),open=get('openPresets')
@@ -84,10 +95,16 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
   let presets:Preset[]=[]
   let active:string|undefined
   let incoming:Preset|undefined
+  let clip:Preset|undefined
 
   function mode(view:'list'|'save'|'confirm'|'offer') {
     bar.hidden=view==='offer'
     offer.hidden=!incoming || (view!=='offer' && view!=='list')
+    if(incoming && !offer.hidden) {
+      useShared.textContent=incoming.title
+      useShared.title='套用分享预设「'+incoming.title+'」'
+      useShared.setAttribute('aria-label',useShared.title)
+    }
     closeShared.hidden=view!=='offer'
     heading.hidden=list.hidden=view!=='list'
     form.hidden=view!=='save'
@@ -124,7 +141,7 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
     }
     presets=items
     active=selected
-    if(items.length || incoming) render()
+    if(items.length || incoming || clip) render()
     else back()
   }
   function ask(title:string,replacement?:Preset) {
@@ -146,7 +163,11 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
     return presets.some(item=>item.title===p.title && sameLayout(item,p))
   }
   function render() {
-    if(incoming && saved(incoming)) incoming=undefined
+    if(clip) incoming=clipPreset(clip,presets)
+    if(incoming && saved(incoming)) {
+      active??=incoming.title
+      incoming=undefined
+    }
     mode('list')
     list.replaceChildren()
     const current=captureLayout(inputs,layout)
@@ -199,7 +220,7 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
       get('presetBack').focus({preventScroll:true})
       return
     }
-    if(presets.length || incoming) render()
+    if(presets.length || incoming || clip) render()
     else startSave()
   }
   get('presetBack').onclick=back
@@ -220,6 +241,12 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
     if(!title) { fail('请输入预设名称');name.focus();return }
     save(capturePreset(title,inputs,layout))
   }
+  function setClip(p?:Preset) {
+    // Defer storage access until the recipient opens the preset list.
+    clip=p
+    incoming=undefined
+    if(p) applyPreset(p,inputs,layout)
+  }
   function receive(p:Preset) {
     applyPreset(p,inputs,layout)
     if(read() && saved(p)) {
@@ -227,9 +254,6 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
       return false
     }
     incoming=p
-    useShared.textContent=p.title
-    useShared.title='套用分享预设「'+p.title+'」'
-    useShared.setAttribute('aria-label',useShared.title)
     choices.hidden=true
     menu.hidden=false
     mode('offer')
@@ -251,5 +275,5 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
       else back()
     }
   }
-  return {menu,receive,get offering(){return !menu.hidden && !!bar.hidden}}
+  return {menu,receive,setClip,get offering(){return !menu.hidden && !!bar.hidden}}
 }

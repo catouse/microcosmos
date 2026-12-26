@@ -5,6 +5,8 @@ import {clamp} from './sim.ts'
 export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,HTMLInputElement>,changed:()=>void,share:(p:Preset)=>void) {
   const panel=document.getElementById('annotations')!
   const toggle=document.getElementById('annotate')!
+  const visibility=document.getElementById('toggleNotes')!
+  const preview=document.getElementById('annotationPreview')!
   const choices=document.getElementById('noteChoices')!
   const tools=document.getElementById('noteTools')!
   const size=document.getElementById('noteSize') as HTMLInputElement
@@ -14,7 +16,7 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,H
   const layout:Layout={}
   const presets=bindAnnotationPresets(layout,inputs,()=>{
     show(false)
-    changed()
+    showNotes(true)
     toggle.focus({preventScroll:true})
   },share)
   let selected:Note|undefined
@@ -46,8 +48,28 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,H
     if(!presets.receive(p)) show(false)
     changed()
   }
+  // Temporarily hide the ink without disturbing the switches or moving the
+  // lens controls. On return the preview samples the current frame again.
+  function showNotes(visible:boolean) {
+    visibility.ariaPressed=String(visible)
+    visibility.ariaLabel=visible?'隐藏标注':'显示标注'
+    visibility.title=visible?'隐藏标注，查看纯净画面':'显示标注'
+    preview.ariaHidden=String(!visible)
+    if(!visible) update({})
+    changed()
+  }
+  function setClip(p?:Preset) {
+    if(!p && visibility.hidden) return
+    visibility.hidden=!p
+    presets.setClip(p)
+    if(!p && visibility.ariaPressed==='false') {
+      for(const input of Object.values(inputs)) input.checked=false
+    }
+    showNotes(true)
+  }
+  visibility.onclick=()=>showNotes(visibility.ariaPressed!=='true')
   toggle.onclick=()=>show(!!panel.hidden || !!selected || presets.offering)
-  choices.onchange=changed
+  choices.onchange=()=>showNotes(true)
   size.oninput=()=>{
     if(!selected) return
     layout[selected]={...layout[selected],size:size.valueAsNumber/100}
@@ -123,6 +145,6 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,H
       b.style.height=box.height+8+'px'
     }
   }
-  return {layout,show,receive,update,get offering(){return presets.offering},
+  return {layout,show,receive,setClip,update,get offering(){return presets.offering},
     get dragging(){return !!drag || !!selected && size.matches(':active')}}
 }

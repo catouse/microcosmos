@@ -1,5 +1,5 @@
 import './style.css'
-import {createElement, createIcons, BookOpen, Captions, Check, ChevronLeft, ChevronRight, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
+import {createElement, createIcons, BookOpen, Captions, Check, ChevronLeft, ChevronRight, Eye, EyeOff, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
   ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, Repeat2, Link, Download, ZoomIn, ScanEye, Gauge, StepBack, StepForward, CornerUpLeft, X} from 'lucide'
 import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, step, STEP, stir, STRAIN,
   type Animal, type Species, type World} from './sim.ts'
@@ -11,7 +11,7 @@ import {clipLink, observations, openClip, readClip} from './clip.ts'
 import {encodeSelection, supportsVideo, type Format} from './export.ts'
 import {annotate, type Bounds} from './annotations.ts'
 import {bindAnnotationEditor} from './annotationEditor.ts'
-import {applyPreset, captureLayout, presetLink, readPreset} from './annotationPresets.ts'
+import {captureLayout, presetLink, readPreset} from './annotationPresets.ts'
 import type {Moment} from './moments.ts'
 import {bindTimeline} from './timeline.ts'
 
@@ -286,6 +286,7 @@ function changeSpeed() {
 }
 function setPlayback(next:Playback|null) {
   if(playback===next) return
+  editor.setClip()
   if(!annotations.hidden) editor.show(false)
   const changed=!!playback!==!!next
   playback?.finish()
@@ -375,7 +376,8 @@ function previewAnnotations() {
     }
     return
   }
-  const cue=withCaptions.checked?playback.caption(alpha):undefined
+  const hidden=preview.ariaHidden==='true'
+  const cue=!hidden && withCaptions.checked?playback.caption(alpha):undefined
   const scale=withScale.checked?v.scale:0
   if(!previewState) {
     preview.width=canvas.width
@@ -392,6 +394,7 @@ function previewAnnotations() {
     const left=zoom.left-($('#ruler').offsetWidth?65:8)
     previewState={bounds:{top,bottom,rail:{left,top:zoom.top-7,bottom:zoom.bottom+7}},scale,cue}
   }
+  if(hidden) return
   const options={name:withName.checked?labels[camera.follow!.species]:undefined,
     scale:withScale.checked,captions:withCaptions.checked,layout:editor.layout,bounds:previewState.bounds}
   if(!dirty && !changed && previewState.scale===scale && previewState.cue===cue) return options
@@ -635,7 +638,7 @@ function pointerInput() {
 }
 
 function controls() {
-  createIcons({icons:{BookOpen,Captions,Check,ChevronLeft,ChevronRight,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,Link,Download,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
+  createIcons({icons:{BookOpen,Captions,Check,ChevronLeft,ChevronRight,Eye,EyeOff,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,Link,Download,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
   for(let i=0;i<=35;i++){
     const tick=document.createElement('i')
     tick.style.bottom=i/35*100+'%'
@@ -843,7 +846,7 @@ async function loadClip() {
     recording=c.recording
     alpha=c.alpha
     setPlayback(scene.playback)
-    if(c.notes) applyPreset(c.notes,noteInputs,editor.layout)
+    if(c.notes) editor.setClip({...c.notes,title:labels[c.species][0]+' · 片段布局'})
     sizes()
     return true
   } catch {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {applyPreset,capturePreset,parsePresets,presetLink,readPreset} from '../src/annotationPresets.ts'
+import {applyPreset,capturePreset,clipPreset,parsePresets,presetLink,readPreset} from '../src/annotationPresets.ts'
 import {observations,readClip} from '../src/clip.ts'
 
 function inputs(mask) {
@@ -52,6 +52,35 @@ test('unreadable data, duplicate titles and invalid entries leave other presets 
 })
 
 const site='https://catouse.github.io/microcosmos/'
+
+test('saving a received clip preserves the original switches, hidden geometry and positions after edits',()=>{
+  const url=new URL(site+'?seed=26&view=filtering#clip=105-225&speed=0.25&name=1_0.9_0.8_0.28&scale=0_1.25_0.8_0.45&captions=1&v=1&tick=1&id=4')
+  const received={...readClip(url).notes,title:'水蚤 · 片段布局'}
+  const switches=inputs(0),layout={}
+  applyPreset(received,switches,layout)
+  switches.name.checked=false
+  layout.name.center.x=.2
+  layout.scale.size=1.6
+  const current=capturePreset('我的调整',switches,layout)
+  const saved=clipPreset(received,[current])
+  const presets=parsePresets(JSON.stringify([saved,current]))
+  assert.deepEqual(presets[0],{...readClip(url).notes,title:received.title})
+  applyPreset(presets[0],switches,layout)
+  assert.deepEqual(switches,inputs(5))
+  assert.deepEqual(layout.scale,{size:1.25,center:{x:.8,y:.45}})
+  assert.deepEqual(presets[1],current)
+})
+
+test('clip layouts reuse an equivalent preset and never overwrite a different one with the same name',()=>{
+  const p=capturePreset('轮虫 · 片段布局',inputs(1),{scale:{size:.75}})
+  const local=[capturePreset(p.title,inputs(1),{}),capturePreset(p.title+' 2',inputs(3),p.layout)]
+  const next=clipPreset(p,local)
+  assert.equal(next.title,p.title+' 3')
+  assert.equal(clipPreset(p,[...local,next]),next)
+  const named={...p,title:'我的取食布局'}
+  assert.equal(clipPreset(p,[...local,named]),named)
+  assert.equal(local.length,2)
+})
 
 test('preset links preserve hidden geometry and defaults exactly, independent of the source clip',()=>{
   const base='https://name:password@example.org/lens/?view=old&token=private#clip=1-90&actions=jets'
