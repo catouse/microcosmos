@@ -1,5 +1,7 @@
 # 微观宇宙
 
+[在线体验](https://catouse.github.io/microcosmos/)
+
 从荷叶上的一滴水出发，连续放大到 400×，观察团藻、草履虫、轮虫、水蚤和水熊虫。需要支持 WebGL 2 的浏览器。
 
 ## 观察路径
@@ -19,6 +21,8 @@ npm run dev
 ```
 
 `npm test` 运行行为与取景测试。`npm run build` 检查类型并生成网页和离线版。构建后，运行 `npm run preview` 预览网页，或直接打开 `dist/microcosmos.html` 离线观察。
+
+每次推送到 `main` 都会触发 [GitHub Actions](https://github.com/catouse/microcosmos/actions/workflows/pages.yml)。测试和构建通过后，工作流将单文件版作为 GitHub Pages 首页发布。
 
 ## 复现与尺度
 
