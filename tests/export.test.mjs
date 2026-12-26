@@ -143,46 +143,124 @@ test('the left edge of a rolling timeline keeps a still-active caption without r
   assert.equal(p.selectionFrames(1,true).next().value.caption,undefined)
 })
 
-test('preview clears the controls without changing export typography, horizontal placement or scale',()=>{
-  const view={width:390,height:844,scale:4.6}
-  const options={name:['水蚤','Daphnia'],scale:true,captions:true}
-  const cue={label:'截留',description:'滤毛截住藻细胞'}
-  const render=bounds=>{
-    const rows=[]
-    const ctx={
-      canvas:{width:780,height:1688},save(){},restore(){},beginPath(){},stroke(){},fill(){},strokeText(){},
-      measureText:s=>({width:s.length*38}),fillText(s,x,y){rows.push([s,this.font,x,y])},
-      moveTo(x,y){rows.push(['start','',x,y])},lineTo(x,y){rows.push(['end','',x,y])},
-      roundRect(x,y,w,h){rows.push(['bg',w,x,y],['base',h,x,y+h])}
-    }
-    annotate(ctx,view,options,cue,bounds)
-    return rows
+function renderNotes(view,options,cue,w=view.width,h=view.height) {
+  const rows=[],lines=[]
+  let sx=1,sy=1
+  const ctx={
+    canvas:{width:w,height:h},save(){},restore(){},beginPath(){},stroke(){},fill(){},strokeText(){},
+    scale(x,y){sx=x;sy=y},
+    measureText(s){return {width:s.length*parseFloat(this.font.match(/([\d.]+)px/)[1])*(this.font.startsWith('italic')?.52:1)}},
+    fillText(s,x,y){rows.push([s,this.font,x*sx/w,y*sy/h])},
+    moveTo(x){lines.push(x*sx)},lineTo(x){lines.push(x*sx)},
+    roundRect(x,y,l,b){assert.ok(x>=0 && y>=0 && (x+l)*sx<=w+.001 && (y+b)*sy<=h+.001)}
   }
-  const plain=render(), preview=render({top:202,bottom:645})
-  assert.deepEqual(preview.map(r=>r.slice(0,3)),plain.map(r=>r.slice(0,3)))
-  assert.ok(preview.every(r=>r[3]>=404 && r[3]<=1290))
-  assert.ok(plain[0][3]<404 && plain.at(-1)[3]>1290)
+  const boxes=annotate(ctx,view,options,cue)
+  return {boxes,rows,lines}
+}
+
+test('preview, GIF and MP4 share the same layout at different pixel densities and rounded dimensions',()=>{
+  const view={width:390,height:844,scale:4.6}
+  const cue={label:'截留',description:'滤毛截住藻细胞'}
+  const bounds={top:202,bottom:645}
+  const custom={
+    name:{size:.75,center:{x:.38,y:.49}},scale:{size:1.25,center:{x:.74,y:.32}},
+    captions:{size:1.1,center:{x:.46,y:.63}}
+  }
+  for(const layout of [undefined,custom]) {
+    const options={name:['水蚤','Daphnia'],scale:true,captions:true,layout,bounds}
+    const {boxes,rows}=renderNotes(view,options,cue,878,1899)
+    for(const [w,h] of [[296,640],[878,1900],[192,416]]) {
+      const output=renderNotes(view,options,cue,w,h)
+      assert.deepEqual(output.boxes,boxes)
+      assert.equal(output.rows.length,rows.length)
+      output.rows.forEach(([s,font,x,y],i)=>{
+        assert.deepEqual([s,font],rows[i].slice(0,2))
+        assert.ok(Math.abs(x-rows[i][2])<1e-9 && Math.abs(y-rows[i][3])<1e-9)
+      })
+    }
+    for(const [key,box] of Object.entries(boxes)) {
+      assert.ok(box.y>=bounds.top && box.y+box.height<=bounds.bottom)
+      if(layout) {
+        const {x,y}=layout[key].center
+        assert.ok(Math.abs((box.x+box.width/2)/view.width-x)<1e-9)
+        assert.ok(Math.abs((box.y+box.height/2)/view.height-y)<1e-9)
+      }
+    }
+  }
+})
+
+test('moving or resizing a single note keeps the others stable, including across disappearing captions',()=>{
+  const view={width:1280,height:720,scale:4.73}
+  const bounds={top:155,bottom:595,rail:{left:1135,top:225,bottom:525}}
+  const layout={}
+  const render=description=>renderNotes(view,{name:['水蚤','Daphnia'],scale:true,captions:true,bounds,layout},
+    description?{label:'截留',description}:undefined).boxes
+  const initial=render('滤毛截住藻细胞')
+  layout.captions={size:.8,center:{x:.7,y:.68}}
+  const moved=render('滤毛截住藻细胞')
+  assert.deepEqual(moved.name,initial.name)
+  assert.deepEqual(moved.scale,initial.scale)
+  assert.ok(Math.abs(moved.captions.height/initial.captions.height-.8)<1e-9)
+  assert.equal(render().captions,undefined)
+  const next=render('胸肢扇动，水流带入绿藻')
+  assert.notEqual(next.captions.width,moved.captions.width)
+  assert.equal(next.captions.y,moved.captions.y)
+  assert.equal(next.captions.x+next.captions.width/2,moved.captions.x+moved.captions.width/2)
+  delete layout.captions
+  assert.deepEqual(render('滤毛截住藻细胞'),initial)
+})
+
+test('offscreen drags, changing captions and reframing respect the picture edges and zoom controls',()=>{
+  const cue={label:'引流',description:'胸肢扇动，水流带入绿藻'}
+  for(const [width,height,top,bottom,left] of [[390,844,202,645,278],[568,320,125,230,489],[1280,720,155,595,1135]]){
+    const view={width,height,scale:3.5}
+    const rail={left,top:top+40,bottom:bottom-40}
+    for(const x of [0,1]) for(const y of [0,.5,1]) for(const size of [.6,1.6]) {
+      const pos={size,center:{x,y}}
+      const layout={name:pos,scale:pos,captions:pos}
+      const {boxes}=renderNotes(view,{name:['草履虫','Paramecium'],scale:true,captions:true,layout,bounds:{top,bottom,rail}},cue)
+      for(const box of Object.values(boxes)) {
+        assert.ok(box.x>=0 && box.x+box.width<=width)
+        assert.ok(box.y>=top && box.y+box.height<=bottom+.001)
+        if(box.y+box.height>rail.top && box.y<rail.bottom)assert.ok(box.x+box.width<=rail.left+.001)
+      }
+      assert.deepEqual(pos,{size,center:{x,y}})
+    }
+  }
+})
+
+test('large labels beside the zoom rail keep the Latin name inside the target and wrap long Chinese captions',()=>{
+  const view={width:390,height:844,scale:3.5}
+  const bounds={top:202,bottom:645,rail:{left:275,top:290,bottom:556}}
+  const moved={size:1.6,center:{x:1,y:.5}}
+  const cue={label:'缢缩',description:'分裂沟加深，胞质桥收窄'}
+  const options={name:['草履虫','Paramecium'],scale:false,captions:true,bounds,layout:{name:moved,captions:moved}}
+  const {rows,boxes}=renderNotes(view,options,cue)
+  const [latin,font,x]=rows[1]
+  assert.equal(latin,'Paramecium')
+  const end=x*view.width+parseFloat(font.split(' ')[1])*latin.length*.52
+  assert.ok(end<=boxes.name.x+boxes.name.width+.001)
+  assert.deepEqual(rows.slice(2).map(r=>r[0]),['分裂沟加深，','胞质桥收窄'])
+  assert.ok(rows[2][3]<rows[3][3])
+  assert.deepEqual(renderNotes(view,options,cue,296,640).boxes,boxes)
 })
 
 test('name, scale and caption are independent, with the physical scale preserved after resizing',()=>{
   const cue={label:'截留',description:'滤毛截住藻细胞'}
   for(const [width,height,w,h] of [[1280,720,640,360],[390,844,878,1900],[1920,1080,252,142]]) {
-    for(const scale of [.6,4.71,18,31]) for(let flags=0;flags<8;flags++) {
+    for(const scale of [.06,.6,4.71,18,31]) for(let flags=0;flags<8;flags++) for(const size of [.6,1,1.15,1.6]) {
       const view={width,height,scale}
-      const texts=[],lines=[]
-      const ctx={
-        canvas:{width:w,height:h},save(){},restore(){},beginPath(){},stroke(){},fill(){},strokeText(){},
-        measureText:s=>({width:s.length*12}),fillText:s=>texts.push(s),
-        moveTo:x=>lines.push(x),lineTo:x=>lines.push(x),
-        roundRect(x,y,l,b){assert.ok(x>=0 && y>=0 && x+l<=w && y+b<=h)}
-      }
-      annotate(ctx,view,{name:flags&1?['水蚤','Daphnia']:undefined,scale:!!(flags&2),captions:!!(flags&4)},cue)
+      const options={name:flags&1?['水蚤','Daphnia']:undefined,scale:!!(flags&2),captions:!!(flags&4),layout:{scale:{size}}}
+      const {rows,lines}=renderNotes(view,options,cue,w,h)
+      const texts=rows.map(r=>r[0])
+      const {label}=fieldScale(view,size)
       assert.equal(texts.includes('水蚤'),!!(flags&1))
-      assert.equal(texts.includes(fieldScale(view).label),!!(flags&2))
+      assert.equal(texts.includes(label),!!(flags&2))
       assert.equal(texts.includes(cue.description),!!(flags&4))
       if(flags&2) {
         const microns=(lines[2]-lines[0])*width/w/scale
-        assert.ok(Math.abs(microns-parseFloat(fieldScale(view).label))<1e-9)
+        assert.ok(Math.abs(microns-parseFloat(label)*(label.endsWith('mm')?1000:1))<1e-9)
+        assert.ok(Math.abs(microns-fieldScale(view).width*size/scale)<1e-9)
       } else assert.equal(lines.length,0)
       if(!flags) assert.equal(texts.length,0)
     }

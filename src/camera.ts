@@ -12,11 +12,12 @@ export function toWorld(v: View, x: number, y: number) {
 export function toScreen(v: View, x: number, y: number) {
   return {x:(x-v.x)*v.scale+v.width*.5, y:(v.y-y)*v.scale+v.height*v.axis}
 }
-export function fieldScale(v: View) {
+export function fieldScale(v: View, factor=1) {
   const ideal = (v.width<=720 ? 50:86) / v.scale
   const power = 10**Math.floor(Math.log10(ideal))
   const m = [1,2,5,10].reduce((best,n)=>Math.abs(Math.log(ideal/power/n))<Math.abs(Math.log(ideal/power/best))?n:best)
-  const size = power*m
+  // The annotated bar can change length. Its reading must change with it.
+  const size = factor===1?power*m:Number((power*m*factor).toPrecision(6))
   return { width:size*v.scale, label:size>=1000? (size/1000)+' mm':size+' μm' }
 }
 

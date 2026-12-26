@@ -1,5 +1,5 @@
 import './style.css'
-import {createElement, createIcons, BookOpen, Captions, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
+import {createElement, createIcons, BookOpen, Captions, Check, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
   ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, Repeat2, Link, Download, ZoomIn, ScanEye, Gauge, StepBack, StepForward, CornerUpLeft, X} from 'lucide'
 import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, step, STEP, stir, STRAIN,
   type Animal, type Species, type World} from './sim.ts'
@@ -9,7 +9,8 @@ import {Field, speciesDraw} from './field.ts'
 import {Playback, Recording} from './playback.ts'
 import {clipLink, observations, openClip, readClip} from './clip.ts'
 import {encodeSelection, supportsVideo, type Format} from './export.ts'
-import {annotate} from './annotations.ts'
+import {annotate, type Bounds} from './annotations.ts'
+import {bindAnnotationEditor} from './annotationEditor.ts'
 import type {Moment} from './moments.ts'
 import {bindTimeline} from './timeline.ts'
 
@@ -24,7 +25,9 @@ const preview = $<HTMLCanvasElement>('#annotationPreview')
 const withName = $<HTMLInputElement>('#withName')
 const withScale = $<HTMLInputElement>('#withScale')
 const withCaptions = $<HTMLInputElement>('#withCaptions')
-let previewState:{top:number,bottom:number,scale:number,cue?:Moment}|undefined
+let previewState:{bounds:Bounds,scale:number,cue?:Moment}|undefined
+let notesDirty=false
+const editor=bindAnnotationEditor(canvas,()=>{notesDirty=true})
 let exporting:AbortController|null=null
 const zoom = $<HTMLInputElement>('#zoom')
 const slider = $<HTMLInputElement>('#adjustValue')
@@ -251,7 +254,6 @@ function updateUI() {
     button('feed').hidden=follow.species!=='rotifer' && follow.species!=='daphnia'
     button('feed').disabled=paused || !!world.feedRequested || world.tick-(follow.lastFeed??-Infinity)<3*60
   }
-  previewAnnotations(scale.label)
 }
 
 function togglePlay() {
@@ -281,7 +283,7 @@ function changeSpeed() {
 }
 function setPlayback(next:Playback|null) {
   if(playback===next) return
-  if(!annotations.hidden) showAnnotations(false)
+  if(!annotations.hidden) editor.show(false)
   const changed=!!playback!==!!next
   playback?.finish()
   playback=next
@@ -349,52 +351,47 @@ async function shareClip() {
   }
 }
 
-function showAnnotations(open:boolean) {
-  annotations.hidden=!open
-  button('annotate').setAttribute('aria-expanded',String(open))
-}
-
-function annotationOptions() {
-  const name=withName.checked?labels[camera.follow!.species]:undefined
-  const scale=withScale.checked,captions=withCaptions.checked
-  return name || scale || captions?{name,scale,captions}:undefined
-}
-
-function previewAnnotations(distance:string) {
-  const options=playback && annotationOptions()
-  if(!options) {
+function previewAnnotations() {
+  const changed=notesDirty || !previewState
+  notesDirty=false
+  if(!playback || !(withName.checked || withScale.checked || withCaptions.checked)) {
     if(!preview.hidden) {
+      editor.update({})
       preview.hidden=true
       preview.width=0
       previewState=undefined
     }
     return
   }
-  const cue=options.captions?playback?.caption(alpha):undefined
-  const scale=options.scale?v.scale:0
-  // A still label or caption needs no painting between changes.
-  if(!dirty && previewState?.scale===scale && previewState.cue===cue) return
+  const cue=withCaptions.checked?playback.caption(alpha):undefined
+  const scale=withScale.checked?v.scale:0
   if(!previewState) {
     preview.width=canvas.width
     preview.height=canvas.height
     preview.hidden=false
-    const top=$('#modes').getBoundingClientRect().bottom
-    const bottom=Math.min($('#subjects').getBoundingClientRect().top,$('#adjust').getBoundingClientRect().top)
     // Reserve the scrub hint above the labels. Changing the drawing surface
     // would move the tracking camera and also remap water gestures.
-    previewState={top:top+40,bottom:bottom-14,scale,cue}
+    const top=$('#modes').getBoundingClientRect().bottom+40
+    const bottom=Math.min($('#subjects').getBoundingClientRect().top,$('#adjust').getBoundingClientRect().top)-14
     const style=$('#app').style
-    style.setProperty('--notes-top',previewState.top+'px')
-    style.setProperty('--notes-bottom',previewState.bottom+'px')
-  } else {
-    previewState.scale=scale
-    previewState.cue=cue
+    style.setProperty('--notes-top',top+'px')
+    style.setProperty('--notes-bottom',bottom+'px')
+    const zoom=$('#magnification').getBoundingClientRect()
+    const left=zoom.left-($('#ruler').offsetWidth?65:8)
+    previewState={bounds:{top,bottom,rail:{left,top:zoom.top-7,bottom:zoom.bottom+7}},scale,cue}
   }
+  const options={name:withName.checked?labels[camera.follow!.species]:undefined,
+    scale:withScale.checked,captions:withCaptions.checked,layout:editor.layout,bounds:previewState.bounds}
+  if(!dirty && !changed && previewState.scale===scale && previewState.cue===cue) return options
+  previewState.scale=scale
+  previewState.cue=cue
   const ctx=preview.getContext('2d')!
   ctx.clearRect(0,0,preview.width,preview.height)
-  annotate(ctx,v,options,cue,previewState)
-  const label=['导出标注预览',options.name?.[0],options.scale && distance,cue?.description].filter(Boolean).join('，')
+  editor.update(annotate(ctx,v,options,cue))
+  const distance=options.scale && fieldScale(v,editor.layout.scale?.size).label
+  const label=['导出标注预览',options.name?.[0],distance,cue?.description].filter(Boolean).join('，')
   if(preview.ariaLabel!==label) preview.ariaLabel=label
+  return options
 }
 
 async function saveClip(format:Format) {
@@ -402,7 +399,7 @@ async function saveClip(format:Format) {
   if(!p?.loop || exporting) return
   const {start,end}=p.loop
   const name=labels[camera.follow!.species]
-  const options=annotationOptions()
+  const options=previewAnnotations()
   const file='微观宇宙-'+name[0]+'-'+(start*STEP).toFixed(3)+'-'+(end*STEP).toFixed(3)+'s-'+p.speed+'x.'+format
   const job=exporting=new AbortController()
   const app=$('#app')
@@ -541,11 +538,18 @@ function pointerInput() {
   let dismissingAnnotations=false
   canvas.onwheel=(e)=>{
     e.preventDefault()
+    if(editor.dragging) return
     const k=e.deltaMode===1?15:e.deltaMode===2?v.height:1
     zoomBy(Math.exp(clamp(-e.deltaY*k*(e.ctrlKey?.012:.0023),-.62,.62)),e.clientX,e.clientY)
   }
   canvas.oncontextmenu=(e)=>e.preventDefault()
   canvas.onpointerdown=e=>{
+    // A second finger must not turn an annotation drag into a camera pan.
+    if(editor.dragging) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     tooltip.hidden=true
     canvas.setPointerCapture(e.pointerId)
     pointers.set(e.pointerId,{x:e.clientX,y:e.clientY})
@@ -611,7 +615,7 @@ function pointerInput() {
   }
   canvas.onpointerleave=()=>{tooltip.hidden=true}
   canvas.onpointerup=e=>{
-    pointers.delete(e.pointerId)
+    if(!pointers.delete(e.pointerId)) return
     if(e.button===0 && !dragged && !dismissingAnnotations && !pointers.size) clickField(e.clientX,e.clientY)
     canvas.style.cursor=paused||panMode?'grab':'default'
   }
@@ -619,7 +623,7 @@ function pointerInput() {
 }
 
 function controls() {
-  createIcons({icons:{BookOpen,Captions,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,Link,Download,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
+  createIcons({icons:{BookOpen,Captions,Check,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,Link,Download,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
   for(let i=0;i<=35;i++){
     const tick=document.createElement('i')
     tick.style.bottom=i/35*100+'%'
@@ -640,8 +644,6 @@ function controls() {
   button('replay').onclick=replay
   button('loop').onclick=toggleLoop
   button('share').onclick=shareClip
-  button('annotate').onclick=()=>showAnnotations(!!annotations.hidden)
-  annotations.onchange=()=>{dirty=true}
   button('gif').onclick=()=>saveClip('gif')
   button('mp4').onclick=()=>saveClip('mp4')
   supportsVideo().then(ok=>button('mp4').hidden=!ok)
@@ -684,7 +686,7 @@ function controls() {
     fullscreen.replaceChildren(createElement(document.fullscreenElement?Minimize:Maximize))
   }
   function dismissAnnotations(e:Event) {
-    if(!annotations.hidden && !(e.target as Element).closest('#annotate,#annotations')) showAnnotations(false)
+    if(!annotations.hidden && !(e.target as Element).closest('#annotate,#annotations,#annotationTargets')) editor.show(false)
   }
   document.addEventListener('pointerdown',e=>{
     if(!(e.target as HTMLElement).closest('#adjust')) closePanel()
@@ -703,7 +705,7 @@ function controls() {
     }
     if(!annotations.hidden) {
       if(e.key==='Escape') {
-        showAnnotations(false)
+        editor.show(false)
         button('annotate').focus({preventScroll:true})
       }
       return
@@ -753,7 +755,7 @@ function frame(now:number) {
   if(live && !camera.follow) restore()
   const dt=last ? clamp((now-last)/1000,0,.16) : 0
   last=now
-  const freeze=paused || help.open || linkDialog.open
+  const freeze=paused || editor.dragging || help.open || linkDialog.open
   if(freeze) frames=0
   else {
     alpha+=dt*(playback?.speed??1)/STEP
@@ -771,6 +773,7 @@ function frame(now:number) {
     camera.update(dt,alpha,freeze)
     draw(world,field,camera,alpha)
     updateUI()
+    previewAnnotations()
     if(!tooltip.hidden && hit(hoverX,hoverY)!==hovered) {
       tooltip.hidden=true
       canvas.style.cursor=paused||panMode?'grab':'default'
@@ -785,7 +788,7 @@ function frame(now:number) {
         frames=0
       }
     }
-  }
+  } else if(notesDirty) previewAnnotations()
   if(playback) {
     const count=playback.moments.length
     if(!pointers.size && !help.open) playback.prepare()
