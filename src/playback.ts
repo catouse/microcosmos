@@ -131,7 +131,7 @@ export class Playback {
     }
   }
 
-  private simulate(scene:Scene) {
+  private simulate(scene:Scene,cache=true) {
     const {world:w,field,camera}=scene
     const frame=w.tick-this.origin+1
     this.recording.apply(w)
@@ -144,6 +144,7 @@ export class Playback {
       this.forwardPaths.delete(frame)
     }
     camera.trackStep()
+    if(!cache) return
     if(frame>this.prepared) {
       this.subjects.set(frame,structuredClone(a))
       const cue=moment(w,a,frame,this.initialPhase,alarm)
@@ -154,19 +155,45 @@ export class Playback {
       this.recent.set(frame,capture(scene))
   }
 
+  private copy(frame:Frame) {
+    const {world,camera}=this.live
+    const lens=new Camera()
+    lens.resize(camera.view.width,camera.view.height)
+    lens.view.light=camera.view.light
+    lens.focusOffset=camera.focusOffset
+    const scene={world:{...world,random:random(world.random.state)},field:new Field(world),camera:lens}
+    restore(scene,frame,this.id)
+    return scene
+  }
+
+  private anchor(target:number) {
+    return Math.floor(Math.min(target,this.prepared)/checkpointSteps)*checkpointSteps
+  }
+
+  // Sample one pass of [start, end) on a private copy. Neither cancelling
+  // halfway through nor encoding faster than real time moves the live lens.
+  *selectionFrames(count:number) {
+    if(!this.loop) return
+    const {start,end}=this.loop
+    const at=this.anchor(start)
+    const scene=this.copy(at?this.recent.get(at)!:this.first)
+    for(let i=0;i<count;i++) {
+      const offset=snap(this.startAlpha+(end-start)*i/count)
+      const tick=this.origin+start+Math.floor(offset)
+      while(scene.world.tick<tick) this.simulate(scene,false)
+      const alpha=offset%1
+      scene.camera.update(0,alpha)
+      yield {...scene,alpha}
+    }
+  }
+
   // Warm the same deterministic simulation off-camera, in small slices.
   // No live clock, resource, PRNG or camera advances while building the rail.
   prepare(budget=4) {
     if(this.prepared>=this.end) return
     const deadline=performance.now()+budget
-    if(!this.preview || this.preview.world.tick<this.live.world.tick-checkpointSteps) {
-      const {world,camera}=this.live
-      const copy={...world,random:random(world.random.state)}
-      const lens=new Camera()
-      lens.resize(camera.view.width,camera.view.height)
-      this.preview={world:copy,field:new Field(world),camera:lens}
-      restore(this.preview,capture(this.live),this.id)
-    }
+    if(!this.preview || this.preview.world.tick<this.live.world.tick-checkpointSteps)
+      this.preview=this.copy(capture(this.live))
     do this.simulate(this.preview)
     while(this.prepared<this.end && performance.now()<deadline)
   }
@@ -217,7 +244,7 @@ export class Playback {
   }
   seek(frame:number) {
     const target=clamp(Math.round(frame),this.start,this.end)
-    const anchor=Math.floor(Math.min(target,this.prepared)/checkpointSteps)*checkpointSteps
+    const anchor=this.anchor(target)
     this.live.camera.flight=null
     if(this.position>target || this.position<anchor)
       restore(this.live,anchor?this.recent.get(anchor)!:this.first,this.id)

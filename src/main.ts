@@ -1,6 +1,6 @@
 import './style.css'
 import {createElement, createIcons, BookOpen, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
-  ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, Repeat2, Link, ZoomIn, ScanEye, Gauge, StepBack, StepForward, CornerUpLeft, X} from 'lucide'
+  ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, Repeat2, Link, Download, ZoomIn, ScanEye, Gauge, StepBack, StepForward, CornerUpLeft, X} from 'lucide'
 import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, step, STEP, stir, STRAIN,
   type Animal, type Species, type World} from './sim.ts'
 import {Camera, fieldScale, MAX_ZOOM, toWorld} from './camera.ts'
@@ -8,6 +8,7 @@ import {microscope} from './optics.ts'
 import {Field, speciesDraw} from './field.ts'
 import {Playback, Recording} from './playback.ts'
 import {clipLink, observations, openClip, readClip} from './clip.ts'
+import {encodeSelection, supportsVideo, type Format} from './export.ts'
 import {bindTimeline} from './timeline.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
@@ -16,6 +17,7 @@ const canvas = $<HTMLCanvasElement>('#lens')
 const help = $<HTMLDialogElement>('#help')
 const linkDialog = $<HTMLDialogElement>('#linkDialog')
 const loading = button('loading')
+let exporting:AbortController|null=null
 const zoom = $<HTMLInputElement>('#zoom')
 const slider = $<HTMLInputElement>('#adjustValue')
 const settings = $('#settings')
@@ -51,6 +53,7 @@ function notify(text:string) {
 }
 
 function sizes() {
+  if(exporting) return
   camera.resize(canvas.clientWidth,canvas.clientHeight)
   playback?.reframe()
   const ratio=Math.min(window.devicePixelRatio || 1,2.25,Math.sqrt(2640000/v.width/v.height))*frameQuality
@@ -195,7 +198,7 @@ function choose(key:string) {
   else travel(key==='pond'?'pond':'home')
 }
 
-function updateText(el:HTMLElement,text:string) {
+function updateText(el:HTMLElement|Text,text:string) {
   if(el.textContent!==text) el.textContent=text
 }
 let lastSelected: string | undefined
@@ -333,6 +336,48 @@ async function shareClip() {
     input.select()
   }
 }
+
+async function saveClip(format:Format) {
+  const p=playback
+  if(!p?.loop || exporting) return
+  const {start,end}=p.loop
+  const name=labels[camera.follow!.species][0]
+  const file='微观宇宙-'+name+'-'+(start*STEP).toFixed(3)+'-'+(end*STEP).toFixed(3)+'s-'+p.speed+'x.'+format
+  const job=exporting=new AbortController()
+  const app=$('#app')
+  app.inert=true
+  app.classList.add('exporting')
+  loading.onclick=()=>job.abort()
+  // Replacing the pressed text node between down and up drops clicks in WebKit.
+  const message=document.createTextNode('')
+  loading.replaceChildren(message)
+  const progress=(n:number)=>updateText(message,'正在导出 '+format.toUpperCase()+' '+n+'% · 取消')
+  progress(0)
+  loading.hidden=false
+  try {
+    const blob=await encodeSelection(format,p,canvas,draw,job.signal,progress)
+    job.signal.throwIfAborted()
+    const link=document.createElement('a')
+    link.download=file
+    const url=link.href=URL.createObjectURL(blob)
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(()=>URL.revokeObjectURL(url),60000)
+    notify('已生成 '+format.toUpperCase())
+  } catch {
+    notify(job.signal.aborted?'已取消导出':format==='mp4'?'视频导出失败，请尝试 GIF':'GIF 导出失败，请缩短选区后重试')
+  } finally {
+    exporting=null
+    loading.hidden=true
+    loading.onclick=null
+    app.inert=false
+    app.classList.remove('exporting')
+    last=frames=0
+    sizes()
+  }
+}
+
 function recordInput() {
   if(playback) playback.record()
   else recording.record(world)
@@ -511,7 +556,7 @@ function pointerInput() {
 }
 
 function controls() {
-  createIcons({icons:{BookOpen,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,Link,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
+  createIcons({icons:{BookOpen,Pause,Maximize,Waves,Hand,Minus,Plus,ChevronsDown,CircleDot,Sun,Circle,Scan,RotateCcw,Repeat2,Link,Download,ZoomIn,ScanEye,Gauge,StepBack,StepForward,CornerUpLeft,X}})
   for(let i=0;i<=35;i++){
     const tick=document.createElement('i')
     tick.style.bottom=i/35*100+'%'
@@ -532,6 +577,9 @@ function controls() {
   button('replay').onclick=replay
   button('loop').onclick=toggleLoop
   button('share').onclick=shareClip
+  button('gif').onclick=()=>saveClip('gif')
+  button('mp4').onclick=()=>saveClip('mp4')
+  supportsVideo().then(ok=>button('mp4').hidden=!ok)
   button('speed').onclick=changeSpeed
   button('stir').onclick=()=>setMode(false)
   button('move').onclick=()=>setMode(true)
@@ -613,8 +661,18 @@ function controls() {
   pointerInput()
 }
 
+function draw(w:World,f:Field,lens:Camera,phase:number) {
+  const time=Math.max(0,w.tick-1+phase)*STEP
+  f.render(display.mesh,w,lens.view,time,phase,lens.follow?.id||0)
+  display.render(lens.view,w,time)
+}
+
 let frames=0, windowStart=0
 function frame(now:number) {
+  if(exporting) {
+    requestAnimationFrame(frame)
+    return
+  }
   if(live && !camera.follow) restore()
   const dt=last ? clamp((now-last)/1000,0,.16) : 0
   last=now
@@ -634,9 +692,7 @@ function frame(now:number) {
   const redraw=!freeze || moving || dirty
   if(redraw) {
     camera.update(dt,alpha,freeze)
-    const time=Math.max(0,world.tick-1+alpha)*STEP
-    field.render(display.mesh,world,v,time,alpha,camera.follow?.id||0)
-    display.render(v,world,time)
+    draw(world,field,camera,alpha)
     updateUI()
     if(!tooltip.hidden && hit(hoverX,hoverY)!==hovered) {
       tooltip.hidden=true
@@ -714,7 +770,7 @@ async function start() {
   // Interpolation starts at the previous pose. Prepare the first pair before
   // a deep link records frame zero, so the first single step visibly moves.
   advance()
-  canvas.addEventListener('webglcontextlost',e=>{ e.preventDefault() })
+  canvas.addEventListener('webglcontextlost',e=>{ e.preventDefault();exporting?.abort() })
   canvas.addEventListener('webglcontextrestored',()=>{display=microscope(canvas,image);dirty=true})
   const entry=params.get('view')
   const shared=location.hash.startsWith('#clip=') && await loadClip()

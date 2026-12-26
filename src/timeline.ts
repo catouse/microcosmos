@@ -11,7 +11,7 @@ export function bindTimeline(paused:()=>boolean, jump:(frame:number,play?:boolea
   const segment=document.getElementById('segment')!
   const hint=document.getElementById('preview')!
   const loop=document.getElementById('loop')!
-  const share=document.getElementById('share')!
+  const actions=document.getElementById('clipActions')!
   const input=(id:string)=>document.getElementById(id) as HTMLInputElement
   const seek=input('seek'), left=input('loopStart'), right=input('loopEnd')
   const startGrip=left.parentElement, endGrip=right.parentElement
@@ -75,7 +75,7 @@ export function bindTimeline(paused:()=>boolean, jump:(frame:number,play?:boolea
     }
     if(selection!==p.loop) {
       selection=p.loop
-      share.hidden=segment.hidden=!selection
+      actions.hidden=segment.hidden=!selection
       loop.ariaPressed=String(!!selection)
       loop.title=selection?'退出循环（L）':'循环慢放（L），拖动两端选取片段'
       if(selection) {
@@ -172,7 +172,7 @@ export function bindTimeline(paused:()=>boolean, jump:(frame:number,play?:boolea
       buttons=[]
       active=undefined
       selection=null
-      share.hidden=segment.hidden=true
+      actions.hidden=segment.hidden=true
       loop.ariaPressed='false'
       loop.title='循环慢放（L），拖动两端选取片段'
     }
