@@ -201,6 +201,7 @@ export class Camera {
   flight: {from:XY & {zoom:number,focus:number},time:number,duration:number,pullback:number,same:boolean} | null = null
   private autoFit = true
   private lastAlpha = 1
+  private anchored = false
   private surfaceAxis = .459
   private fieldAxis = .459
   resize(width:number,height:number) {
@@ -221,9 +222,18 @@ export class Camera {
     }
     this.updateOptics()
   }
+  private axisAt(zoom:number) {
+    return mix(this.surfaceAxis,this.fieldAxis,smooth(1,2.35,zoom))
+  }
+  // Vertical distance from the field axis, in specimen coordinates. On a
+  // short screen the drop starts higher to leave room for the controls.
+  private axisOffset(zoom:number) {
+    const {width,height}=this.view
+    return (this.axisAt(zoom)-this.fieldAxis)*height/(scaleAtOne(width,height)*zoom)
+  }
   private updateOptics() {
     const v=this.view
-    v.axis=mix(this.surfaceAxis,this.fieldAxis,smooth(1,2.35,v.zoom))
+    v.axis=this.axisAt(v.zoom)
     v.scale=scaleAtOne(v.width,v.height)*v.zoom
   }
   travel(to:'home'|'pond'|Animal, instant=false, closeup=false) {
@@ -246,8 +256,11 @@ export class Camera {
     const {x,y,zoom}=this.target
     const travel=Math.hypot(v.x-x,v.y-y)
     const pullback=Math.max(0,Math.log(Math.min(v.zoom,zoom)*travel*scaleAtOne(v.width,v.height)/v.width*1.25))
-    const duration = .62+.37*Math.abs(Math.log(v.zoom/zoom))+.38*pullback
-    this.flight={from:{...v},time:0,duration:instant?.001:Math.min(this.closeup?1.55:2.12,duration),pullback,same}
+    const span=Math.abs(Math.log(v.zoom/zoom))
+    // Give the focus pull through the cap time to resolve, in either direction.
+    const surface=(1-smooth(1,2.8,Math.min(v.zoom,zoom)))*smooth(.18,1.7,span)
+    const duration=.62+.37*span+.38*pullback+.76*surface
+    this.flight={from:{...v},time:0,duration:instant?.001:Math.min(this.closeup?1.55:2.12+.3*surface,duration),pullback,same}
   }
   detach() {
     this.follow=null
@@ -287,7 +300,8 @@ export class Camera {
   }
   private bound() {
     const t=this.target
-    const limit=(RADIUS-64)*smooth(1,3.7,t.zoom)
+    // An off-axis point moves with inverse scale as the rim leaves the view.
+    const limit=(RADIUS-64)*Math.min(1,1.46*(1-1/t.zoom))
     const d=Math.hypot(t.x,t.y)
     if(d>limit) { t.x*=limit/d; t.y*=limit/d }
   }
@@ -317,7 +331,9 @@ export class Camera {
     const before=this.target.zoom
     this.target.zoom=next
     const k=(1/before-1/next)/scaleAtOne(v.width,v.height)
-    this.shift(x===undefined ? 0 : (x-v.width*.5)*k, y===undefined ? 0 : (v.height*v.axis-y)*k)
+    this.anchored=y!==undefined
+    this.shift(x===undefined ? 0 : (x-v.width*.5)*k, y===undefined ? 0 :
+      (v.height*this.fieldAxis-y)*k+this.axisOffset(before)-this.axisOffset(next))
   }
   pan(px:number,py:number,keepTracking=false) {
     if(!this.path && (this.flight || (this.follow && !keepTracking))) this.detach()
@@ -389,9 +405,12 @@ export class Camera {
       f.time+=dt
       const q=smooth(0,1,f.time/f.duration)
       const s=Math.sin(q*Math.PI)
-      const xy=f.from.zoom>t.zoom ? q*q : 1-(1-q)**2
+      v.zoom=q===1 ? t.zoom : Math.max(1,Math.exp(mix(Math.log(f.from.zoom),Math.log(t.zoom),q)-f.pullback*s*s))
+      // A straight dive has a single vanishing point on the slide. Follow it
+      // in inverse scale so the same landmark leads both entry and return.
+      const dive=!f.pullback && Math.min(f.from.zoom,t.zoom)===1 && Math.abs(t.zoom-f.from.zoom)>.001
+      const xy=dive ? (1/f.from.zoom-1/v.zoom)/(1/f.from.zoom-1/t.zoom) : f.from.zoom>t.zoom ? q*q : 1-(1-q)**2
       v.x=mix(f.from.x,t.x,xy); v.y=mix(f.from.y,t.y,xy)
-      v.zoom=Math.max(1,Math.exp(mix(Math.log(f.from.zoom),Math.log(t.zoom),q)-f.pullback*s*s))
       v.focus=mix(f.from.focus,focus,q)
       if(q===1) this.flight=null
     } else if(this.closeup) {
@@ -405,6 +424,8 @@ export class Camera {
       if(Math.abs(before-t.zoom)>.0000001) {
         const travel=(1/before-1/v.zoom)/(1/before-1/t.zoom)
         v.x=mix(v.x,t.x,travel); v.y=mix(v.y,t.y,travel)
+        if(this.anchored && Math.min(before,t.zoom)<2.35)
+          v.y+=mix(this.axisOffset(before),this.axisOffset(t.zoom),travel)-this.axisOffset(v.zoom)
       } else {
         v.x=lerp(v.x,t.x); v.y=lerp(v.y,t.y)
       }

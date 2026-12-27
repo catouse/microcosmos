@@ -5,7 +5,7 @@ import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, s
   type Animal, type Species, type World} from './sim.ts'
 import {WaterStroke, dragThreshold} from './flow.ts'
 import {Camera, fieldScale, MAX_ZOOM, toWorld} from './camera.ts'
-import {microscope} from './optics.ts'
+import {focalPlane, microscope} from './optics.ts'
 import {Field, speciesDraw} from './field.ts'
 import {Playback, Recording} from './playback.ts'
 import {clipLink, observations, openClip, readClip} from './clip.ts'
@@ -104,7 +104,7 @@ function portraits() {
 
 function status(a:Animal) {
   if(a.alarm>0) return {
-    paramecium:a.division?'分裂暂停，避开水流':a.alarm>.86?'反向划动，向后退避':'改变方向，避开水流',
+    paramecium:a.division?'分裂暂停，避开水流':a.dart?'尾部受扰，加速前游':a.alarm>.86?'反向划动，向后退避':'改变方向，避开水流',
     daphnia:a.swallowed?'跳跃避让，继续吞咽':'加快划动触角，跳跃避让',
     tardigrade:'收拢足肢，抓紧藻丝',
     rotifer:a.swallowed?'收缩身体，继续吞咽':'受水流惊扰，缩回轮冠',
@@ -529,7 +529,7 @@ function hit(x:number,y:number):Animal|undefined {
     const rw=length*(a.species==='volvox'?.5:.54)*(1-.44*p.contraction)+51*a.division*a.size+6/v.scale
     const rh=length*({volvox:.5,paramecium:.19,daphnia:.31,tardigrade:.27,rotifer:.185}[a.species])+7/v.scale
     const d=(u/rw)**2+(q/rh)**2
-    const value=d+Math.abs(p.z-v.focus)*.009
+    const value=d+Math.abs(p.z-focalPlane(v))*.009
     if(d<1 && value<score) {score=value;winner=a}
   }
   return winner

@@ -35,6 +35,66 @@ test('continuous magnification and inverse cursor projection with a live microme
   assert.ok(Math.hypot(v.x,v.y)<.001)
 })
 
+test('the same point stays under the cursor through a moving surface axis and an interrupted dive',()=>{
+  for(const [width,height] of [[375,570],[718,660],[844,390],[1280,720]]) {
+    for(const interrupt of [false,true]){
+      const c=new Camera(),v=c.view
+      c.resize(width,height)
+      if(interrupt) {
+        c.travel('pond')
+        while(v.zoom<1.45) c.update(STEP,1)
+      }
+      const x=width*.56,y=height*v.axis-17
+      const at=toWorld(v,x,y)
+      for(const zoom of [1.68,2.21,9,2.21,1.68]) {
+        c.zoomTo(zoom,x,y)
+        for(let i=0;i<50;i++) {
+          c.update(STEP,1)
+          const q=toScreen(v,at.x,at.y)
+          assert.ok(Math.hypot(q.x-x,q.y-y)<.01,JSON.stringify({width,height,zoom,i,q,x,y}))
+        }
+      }
+      assert.equal(c.flight,null)
+    }
+  }
+})
+
+test('the pond approach and return trace one continuous scale path in both directions',()=>{
+  for(const [width,height] of [[390,844],[667,375],[1280,720]]) {
+    const c=new Camera(),v=c.view
+    c.resize(width,height)
+    const origin={...v}
+    c.travel('pond')
+    const frames=c.flight.duration/STEP
+    const path=[{...v}]
+    for(let i=0;i<150;i++) {
+      const before=v.scale
+      c.update(STEP*frames/150,1)
+      assert.ok(v.scale>=before && v.scale/before<1.026)
+      const bar=fieldScale(v), length=parseFloat(bar.label)*(bar.label.endsWith('mm')?1000:1)
+      const projected=toScreen(v,v.x+length,v.y)
+      assert.ok(abs(projected.x-v.width*.5-bar.width)<1e-6)
+      path.push({...v})
+    }
+    const end={...v}
+    const crossing=path.filter(p=>p.zoom>=1.4 && p.zoom<=3.2).length*frames*STEP/150
+    assert.ok(crossing>.48 && crossing<1)
+    assert.ok(v.zoom>=6.69)
+    c.travel('home')
+    for(let i=149;i>=0;i--) {
+      c.update(STEP*frames/150,1)
+      const p=path[i]
+      assert.ok(Math.abs(p.zoom-v.zoom)<1e-6 && Math.hypot(p.x-v.x,p.y-v.y)<1e-5)
+    }
+    c.travel('pond',true)
+    c.update(STEP,1)
+    assert.ok(Math.abs(v.zoom-end.zoom)<1e-6)
+    c.travel('home',true)
+    c.update(STEP,1)
+    assert.deepEqual(v,origin)
+  }
+})
+
 test('all captured algae and the mouth stay visible across portrait and wide layouts',()=>{
   const w=createWorld()
   const a=w.animals[0]

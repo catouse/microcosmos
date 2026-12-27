@@ -1,7 +1,7 @@
 import { Mesh, DUST, BLOOM, VACUOLE, CHLOROPLAST, SHELL, type Knot } from './mesh.ts'
 import { type Animal, type Cell, type World, type Position, type Pose, type XY, current, random, interpolate, pose,
   clamp, mix, smooth, TAU, STEP, mouth, feedingFlow, mealAge, lengths, point, strandY, footContacts, BED_END } from './sim.ts'
-import { type View } from './optics.ts'
+import { focalPlane, type View } from './optics.ts'
 import { volvox, paramecium, alga, algaAngle, pearl, mint } from './plankton.ts'
 import { rotifer } from './rotifer.ts'
 import { daphnia, filterRim, tardigrade } from './animals.ts'
@@ -218,7 +218,7 @@ export class Field {
         }
       }
       const x=d.x+d.vx*STEP*.5,y=d.y+d.vy*STEP*.5
-      if(w.eddies.length) current(w,x,y,water)
+      if(w.eddies.length || w.wakes.length) current(w,x,y,water)
       else water.x=water.y=0
       for(const m of pumps) {
         const dx=x-m.x,dy=y-m.y
@@ -242,9 +242,10 @@ export class Field {
 
   render(g: Mesh, w: World, v: View, t: number, alpha: number, tracking: number) {
     g.reset(v.scale,v.zoom)
+    if(v.zoom===1) return
+    const focus=focalPlane(v)
     const wide = v.width*.5/v.scale, tall = v.height*Math.max(v.axis,1-v.axis)/v.scale
     const visible = (x:number,y:number,r:number) => Math.abs(x-v.x)<wide+r && Math.abs(y-v.y)<tall+r
-    const overview = v.zoom < 1.27
     const dpr = 1/v.scale
     const ct=cos(t*.3),st=sin(t*.21)
     for (const d of this.motes) {
@@ -253,15 +254,15 @@ export class Field {
       const tracer=d.kind>=4
       const x=d.x-d.vx*(1-alpha)*STEP+(tracer ? .43*sin(d.phase+t*2.6) : 10*b+5*sin(d.phase*3+st+t*.3))
       const y=d.y-d.vy*(1-alpha)*STEP+(tracer ? .39*cos(d.phase*3+t*2) : 12*cos(d.phase+st)+5*cos(d.phase*3+ct+t*.21))
-      const z=g.defocus(d.z-v.focus)
-      if(overview && (d.r<2.1 || Math.abs(d.z)>105)) continue
-      let c=clamp(1-Math.abs(d.z-v.focus)*.0027,.17,1)*(d.source?1-smooth(48,80,Math.abs(d.z-d.source.z)):1)
+      const z=g.defocus(d.z-focus)
+      let c=clamp(1-Math.abs(d.z-focus)*.0027,.17,1)*(d.source?1-smooth(48,80,Math.abs(d.z-d.source.z)):1)
       if(d.source?.species==='daphnia'){
         const a=d.source,dx=(d.x-a.x)/a.size,dy=(d.y-a.y)/a.size
         const u=dx*cos(a.a)+dy*sin(a.a),q=dy*cos(a.a)-dx*sin(a.a)
         c*=smooth(-152,-117,u)*(1-smooth(83,116,u))*smooth(-193,-148,q)*(1-smooth(-46,-15,q))
       }
-      g.transform(x,y,tracer?Math.atan2(d.vy,d.vx):d.phase+t*.072+b*.2,1,d.z-v.focus,c)
+      const streak=d.kind===0 && (d.vx!==0 || d.vy!==0)
+      g.transform(x,y,tracer || streak?Math.atan2(d.vy,d.vx):d.phase+t*.072+b*.2,1,d.z-focus,c)
       if (d.kind===1) diatom(g,d.r,d.phase)
       else if(d.kind===2) {
         g.dot(0,0,d.r,d.tone,.20,DUST)
@@ -274,25 +275,35 @@ export class Field {
         if(d.r*v.scale>1.35) g.ellipse(0,0,r*.65,r*.49,d.phase,d.tone,.43)
       } else {
         const r=Math.max(d.r,(1.3+z*.95)*dpr)
-        g.ellipse(0,0,d.kind===3?r*2.45:r,r,0,d.tone,.18+.61*clamp(d.r/r),DUST)
+        // Integrate a short exposure along the actual flow. Keep the
+        // expected brightness as the grain elongates under shear.
+        const smear=streak?Math.min(1.36*r,2.6*dpr,.006*Math.hypot(d.vx,d.vy)):0
+        g.ellipse(0,0,d.kind===3?r*2.45:r+smear,r,0,d.tone,(.18+.61*clamp(d.r/r))*Math.sqrt(r/(r+smear)),DUST)
         if(d.r*v.scale>1.2) g.dot(0,0,r*2.77,d.tone,.19,BLOOM)
       }
     }
-    if(overview) return
+    // Resolve nearby grains first. Submit each specimen and its support
+    // only once the water above that depth starts transmitting light.
+    const transmission=(z:number)=>{
+      if(v.zoom>=1.55) return 1
+      const start=1.02+.26*clamp((130-z)/260)
+      return smooth(start,start+.27,v.zoom)
+    }
     // Filament ends coincide with the fixed toes. Keep the open water in front of each mouth clear.
     for(const a of w.animals) {
-      const h=a.anchor
+      const h=a.anchor,light=transmission(h.z)
+      if(!light) continue
       if(a.species==='rotifer') {
         const toe=point(h,-143*a.size,0)
         if (visible(toe.x,toe.y,630*a.size)) {
-          g.transform(toe.x,toe.y,h.a+.37,a.size,h.z-11-v.focus,.88)
+          g.transform(toe.x,toe.y,h.a+.37,a.size,h.z-11-focus,.88*light)
           strand(g,t,14,a.id)
         }
       } else if(a.species==='tardigrade' && visible(h.x,h.y,476*a.size)) {
         for(let i=0;i<3;i++){
           const start=point(h,BED_END*a.size,(-103-strandY(-BED_END,a.id,0)-21*i)*a.size)
           const z=i===0?h.z+4*a.size:h.z-24-i*16
-          g.transform(start.x,start.y,h.a-.037*i,a.size*(1+.2*i),z-v.focus,i?.66-.12*i:.91)
+          g.transform(start.x,start.y,h.a-.037*i,a.size*(1+.2*i),z-focus,light*(i?.66-.12*i:.91))
           strand(g,t,17,a.id+i*71,i===0?footContacts(a,pose(a,alpha)):undefined)
         }
       }
@@ -308,32 +319,34 @@ export class Field {
       const k = 1-.19*c.bud
       const angle=algaAngle(c.id,t)+mix(c.previous.roll??0,c.roll??0,alpha)
       const emerging = c.arrival ? smooth(0,.67,t-c.arrival*STEP) : 1
-      g.transform(pos.x,pos.y,angle,1,pos.z-v.focus,emerging*(a ? 1-smooth(0,.17,mealAge(a,alpha)) : .93))
+      g.transform(pos.x,pos.y,angle,1,pos.z-focus,emerging*(a ? 1-smooth(0,.17,mealAge(a,alpha)) : .93))
       const press=a?.comb?clamp(mix(a.comb.previous,a.comb.bend,alpha)/3.4):0
       alga(g,c.size*k,c.id,!!a,!!c.arrival,.085*press)
       if(c.bud>0){
-        g.transform(pos.x+c.size*1.7*c.bud,pos.y,angle*.75,1,pos.z-v.focus)
+        g.transform(pos.x+c.size*1.7*c.bud,pos.y,angle*.75,1,pos.z-focus)
         alga(g,c.bud*c.size*.89,c.id)
       }
     }
     for(const c of w.cells) if(!c.owner) drawCell(c)
     for(const a of order) {
       const p: Pose = pose(a,alpha)
+      const light=transmission(p.z)
+      if(!light) continue
       if(a.species==='volvox'){
         // At high power only a small patch of the shell is visible. Keep
         // a margin for the longest stroke, nearby blur and water displacement.
         const c=cos(p.a)*a.size,s=sin(p.a)*a.size
-        g.transform(p.x,p.y,p.a,a.size,p.z-v.focus)
+        g.transform(p.x,p.y,p.a,a.size,p.z-focus,light)
         volvox(g,a,p,t,(x,y,r)=>visible(p.x+c*x-s*y,p.y+s*x+c*y,r*a.size+36*dpr+3))
         continue
       }
-      const opacity=Math.max(.21,1-g.defocus(p.z-v.focus)*.29)
-      g.transform(p.x,p.y,p.a,a.size,p.z-v.focus,opacity)
+      const opacity=light*Math.max(.21,1-g.defocus(p.z-focus)*.29)
+      g.transform(p.x,p.y,p.a,a.size,p.z-focus,opacity)
       speciesDraw[a.species](g,a,p,t,alpha)
       if(a.prey && a.species==='daphnia' && a.swallowed<.19) {
         drawCell(a.prey,a)
         if(a.comb && (a.comb.bend>0 || a.comb.previous>0)) {
-          g.transform(p.x,p.y,p.a,a.size,p.z-v.focus,opacity)
+          g.transform(p.x,p.y,p.a,a.size,p.z-focus,opacity)
           filterRim(g,t,mix(a.comb.previous,a.comb.bend,alpha))
         }
       }

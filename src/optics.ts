@@ -1,10 +1,34 @@
 import { Mesh, FLOATS } from './mesh.ts'
-import { RADIUS, random, STEP, type World } from './sim.ts'
+import { current, MAX_CURRENT, RADIUS, random, smooth, STEP, type World } from './sim.ts'
 import { tissueVertex, tissueFragment, quadVertex, opticsFragment } from './shaders.ts'
 
 export interface View {
   x: number, y: number, width: number, height: number, axis: number
   scale: number, zoom: number, focus: number, light: number
+}
+
+// The near surface comes into focus before the centre of the water column.
+// A manual offset travels with the optical section, including on the way out.
+export function focalPlane(v:View) {
+  return v.focus+148*(1-smooth(1,3.12,v.zoom))
+}
+
+// A small, linearly filtered vector field keeps the cost of a long stroke
+// independent of display resolution. As in the shader, row zero is the bottom.
+export const flowSize=64
+export function sampleFlow(w:World,v:View,tick:number,bytes:Uint8Array) {
+  const velocity={x:0,y:0}
+  const dx=v.width/(flowSize*v.scale),dy=v.height/(flowSize*v.scale)
+  let i=0
+  for(let row=0;row<flowSize;row++) {
+    const y=v.y+(row+.5-flowSize*(1-v.axis))*dy
+    for(let col=0;col<flowSize;col++) {
+      const x=v.x+(col+.5-flowSize*.5)*dx
+      current(w,x,y,velocity,tick)
+      bytes[i++]=128+Math.round(velocity.x*127/MAX_CURRENT)
+      bytes[i++]=128+Math.round(velocity.y*127/MAX_CURRENT)
+    }
+  }
 }
 
 // Seamless four-channel lookup: illumination noise, vesicles, relief, sensor grain.
@@ -101,13 +125,14 @@ export function microscope(canvas: HTMLCanvasElement, leaf: HTMLImageElement) {
     return {units,fb,factor,w:0,h:0}
   })
   gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+  const flow=new Uint8Array(flowSize*flowSize*2)
+  texture(8)
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,flowSize,flowSize,0,gl.RG,gl.UNSIGNED_BYTE,null)
   gl.useProgram(optics.p)
-  for(const [index,name] of ['grain','leaf','sharp','soft','farLayer','refraction','nearSoft','nearFar'].entries()) gl.uniform1i(optics.u[name], index)
+  for(const [index,name] of ['grain','leaf','sharp','soft','farLayer','refraction','nearSoft','nearFar','motion'].entries()) gl.uniform1i(optics.u[name], index)
   gl.useProgram(tissue.p)
   gl.uniform1i(tissue.u.grain,0)
   gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
-  const waves = new Float32Array(24)
-  const strength = new Float32Array(6)
   let previousBytes = 0, indexBytes = 0
   function render(v: View, w: World, time: number) {
     const width = canvas.width, height = canvas.height
@@ -136,6 +161,7 @@ export function microscope(canvas: HTMLCanvasElement, leaf: HTMLImageElement) {
     }
     setCamera(tissue)
     gl.uniform2f(tissue.u.focal,mesh.clearRange,mesh.gain)
+    gl.uniform2f(tissue.u.cap,1/(RADIUS*RADIUS),.84*(1-smooth(1.06,3.12,v.zoom))/RADIUS)
     gl.enable(gl.BLEND)
     for(const [i,t] of targets.entries()){
       // Keep the aperture similar at different device pixel ratios.
@@ -166,15 +192,13 @@ export function microscope(canvas: HTMLCanvasElement, leaf: HTMLImageElement) {
     gl.uniform1f(u.light,v.light)
     gl.uniform1f(u.radius,RADIUS)
     gl.uniform1f(u.time,time)
-    const n = Math.min(w.eddies.length,6)
-    for (let i=0;i<n;i++) {
-      const e = w.eddies[w.eddies.length-1-i]
-      waves[4*i]=e.x; waves[4*i+1]=e.y; waves[4*i+2]=e.radius; waves[4*i+3]=Math.max(0,time-e.birth*STEP)
-      strength[i]=Math.min(1,Math.hypot(e.vx,e.vy)/320)
+    const flowing=w.eddies.length+w.wakes.length>0
+    gl.uniform1i(u.flowing,flowing?1:0)
+    if(flowing) {
+      sampleFlow(w,v,time/STEP,flow)
+      gl.activeTexture(gl.TEXTURE8)
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,flowSize,flowSize,gl.RG,gl.UNSIGNED_BYTE,flow)
     }
-    gl.uniform4fv(u.waves,waves)
-    gl.uniform1fv(u.strength,strength)
-    gl.uniform1i(u.count,n)
     gl.drawArrays(gl.TRIANGLES,0,3)
   }
   return {mesh,render}

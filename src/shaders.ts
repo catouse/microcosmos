@@ -18,6 +18,7 @@ layout(location=4) in vec3 kindDepth;
 layout(location=5) in vec4 tint;
 uniform vec2 center, screen;
 uniform float magnify, axis, minWidth;
+uniform vec2 cap;
 ${focalWeight}
 out vec2 uv, xy, dir;
 out vec4 dye;
@@ -31,6 +32,9 @@ void main(){
   xy = local;
   dye = tint;
   vec2 p = position - center;
+  // Apparent depth under the curved surface. Maintain the calibrated scale
+  // at the plane of focus and keep the projected contact line fixed.
+  if(cap.y>0.) p += position * (axial.x * cap.y * max(0.,1.-dot(position,position)*cap.x));
   if(kind==2) {
     // A crossing filament can be thinner than a pixel in the defocused
     // sections. Widen it only there and preserve integrated opacity.
@@ -194,9 +198,8 @@ out vec4 color;
 uniform sampler2D leaf, grain, sharp, soft, farLayer, refraction, nearSoft, nearFar;
 uniform vec2 center, screen;
 uniform float axis, magnify, zoom, time, focus, light, radius;
-uniform vec4 waves[6];
-uniform float strength[6];
-uniform int count;
+uniform sampler2D motion;
+uniform bool flowing;
 float sq(float x){return x*x;}
 vec4 aperture(sampler2D tex, vec2 u, float amt) {
   vec2 b = amt / vec2(textureSize(tex,0));
@@ -210,35 +213,46 @@ void main() {
   vec2 world = screenPoint * screen / magnify + center;
   vec2 bead = world / radius;
   float dist = length(bead * vec2(1.,1.034));
-  float inside = smoothstep(1.17,4.8,zoom);
+  // A ray through the pole enters the water before a grazing ray.
+  float depth = sqrt(max(0.,1.-dist*dist));
+  float grazing = 1.-depth;
+  float inside = smoothstep(1.03+.72*grazing,3.24+1.46*grazing,zoom);
   float glass = 1. - smoothstep(.89,1.,dist);
-  float fade = mix(glass,1.,inside);
-  float energy = 0.;
-  vec2 bend = vec2(0.);
-  for (int i=0;i<6;i++) {
-    if (i>=count) break;
-    vec2 p = (world - waves[i].xy) / waves[i].z;
-    float r = length(p), age = waves[i].w;
-    float d = r - age*1.82;
-    float q = strength[i]*cos(23.*d)*exp(-5.*d*d-2.4*age);
-    energy += q;
-    bend += p / (.11+r) * q * waves[i].z;
+  float rim = mix(dist,length(bead),smoothstep(2.,4.4,zoom));
+  float fade = mix(glass,1.-smoothstep(.97,1.015,rim),smoothstep(2.,4.4,zoom));
+  vec2 flow = vec2(0.);
+  float crest = 0.;
+  if(flowing) {
+    flow = (texture(motion,vUv).rg*255.-128.)/127.;
+    // The condenser picks up the change in slope across each jet. Limit
+    // image displacement at high power so a claw still meets its filament.
+    vec2 lightDir = vec2(-.71,.705);
+    float width = clamp(24.*magnify,.021*min(screen.x,screen.y),.048*min(screen.x,screen.y));
+    vec2 span = vec2(1.,-.71)*width/screen;
+    vec2 change = texture(motion,vUv+span).rg-texture(motion,vUv-span).rg;
+    float energy = dot(.45*flow + 4.1*change,lightDir);
+    crest = energy*inversesqrt(1.+energy*energy);
   }
-  // Overlapping wavelets displace light without drawing opaque rings on the tissue.
-  float crest = energy * inversesqrt(1.+energy*energy);
-  bend /= 1.+.22*float(count);
-  vec2 optical = bead + bend * (.042/radius) * glass;
+  vec2 optical = bead - flow * (63./radius) * glass;
   vec3 base = vec3(.0);
   if(inside<.999) {
-    vec2 tc = (vec2(834.,426.) + optical * vec2(186.2,-186.2)) / vec2(1672.,941.);
-    float defocus = abs(focus) * .000066 + .0061*smoothstep(1.16,3.3,zoom);
-    vec2 delta = vec2(defocus*.6,defocus);
-    vec3 photo = texture(leaf, tc).rgb;
-    if(defocus>.00025) {
-      float lod = max(0.,log2(defocus*750.));
-      vec3 broad = (textureLod(leaf,tc+delta,lod).rgb+textureLod(leaf,tc-delta,lod).rgb+
-        textureLod(leaf,tc+vec2(-delta.x,delta.y),lod).rgb+textureLod(leaf,tc+vec2(delta.x,-delta.y),lod).rgb)*.25;
-      photo = mix(photo,broad,smoothstep(.0,.0018,defocus));
+    // The photograph already includes the refraction at rest. As the lens
+    // advances, sample farther along the inward normal, following the veins
+    // below the drop while its specular rim stays at the original radius.
+    float travel = smoothstep(1.,3.32,zoom);
+    float tilt = travel*depth*glass;
+    vec2 refracted = optical * (1.-.24*tilt);
+    vec2 extent = vec2(1672.,941.);
+    vec2 tc = (vec2(834.,426.) + refracted * vec2(186.2,-186.2)) / extent;
+    float blur = abs(focus)*.062 + travel*(6.+14.*depth);
+    float lod = max(log2(186.2/(radius*magnify)),log2(1.+blur*.66));
+    vec3 photo = textureLod(leaf,tc,lod).rgb;
+    if(blur>.01) {
+      vec2 axis = vec2(.91,.42)*blur/extent;
+      vec2 crossAxis = vec2(-.42,.91)*blur/extent;
+      vec3 broad = (textureLod(leaf,tc+axis,lod).rgb+textureLod(leaf,tc-axis,lod).rgb+
+        textureLod(leaf,tc+crossAxis,lod).rgb+textureLod(leaf,tc-crossAxis,lod).rgb)*.25;
+      photo = mix(photo,broad,.72*smoothstep(0.,1.65,blur));
     }
     float falloff = 1.-.84*smoothstep(.36,.59,abs(tc.y-.5));
     vec2 gleam = optical+vec2(.435,.85);
@@ -250,9 +264,9 @@ void main() {
     base += .077*max(crest,0.)*glass;
   }
   vec3 cells = vec3(0.);
-  if(zoom>1.005 || glass>.0) {
-    vec2 uv = vUv + bend * .009 * magnify / screen;
-    float z = smoothstep(1.14,3.74,zoom);
+  if(zoom>1.) {
+    vec2 uv = vUv - flow * min(3.2*magnify,.0028*min(screen.x,screen.y)) / screen;
+    float z = smoothstep(1.,2.98+.82*grazing,zoom);
     vec4 film = texture(refraction,uv);
     // Decode the signed, premultiplied normal. Rays from deeper tissue
     // travel farther in the transparent medium than near-focus rays.
@@ -276,7 +290,7 @@ void main() {
     }
     if(inside>.0) {
       // Dark-field condenser lighting. Three depth scales remain registered to the slide.
-      vec2 st = world + vec2(672.,346.);
+      vec2 st = world + vec2(672.,346.) - flow*42.;
       float co = noise(st*.0021+time*.013);
       float mid = noise(st*.0056+vec2(19.,time*.028));
       float blots = noise(st*.013+vec2(0.,12.));
@@ -287,7 +301,7 @@ void main() {
       water += vec3(.007,.037,.034)*rays*pool;
       water += vec3(.022,.046,.013)*mid*mid*pool;
       // In a lateral scan the meniscus is the physical boundary of the slide.
-      float rimDistance = (1.-length(bead))*radius;
+      float rimDistance = (1.-rim)*radius;
       float meniscus = exp(-sq((rimDistance-26.)/23.))*.51 + exp(-sq(rimDistance/115.))*.23;
       water += meniscus * vec3(.16,.62,.52) * (.46+.54*mid);
       water *= .36 + .64*smoothstep(-115.,8.,rimDistance);
@@ -304,8 +318,12 @@ void main() {
     vec3 halo = f.rgb*.032 + (m.rgb+front.rgb)*.104 + (b.rgb+veil.rgb)*.113;
     vec3 lit = field.rgb * (.94 + light*.04) + halo + scatter;
     vec3 through = base*(1.-field.a)+lit;
-    float visible = fade*(.032+.968*z);
-    cells = mix(base,through,visible);
+    // The reflection stays over the specimens. Grains near the first
+    // optical section catch light before the deeper silhouettes resolve.
+    float glare = smoothstep(.32,.83,dot(base,vec3(.22,.7,.08)));
+    float transmission = fade*(1.-.91*glare*(1.-inside));
+    cells = mix(base,through,transmission*z);
+    cells += (.32*f.rgb+.24*front.rgb)*transmission*smoothstep(1.,1.84,zoom)*(1.-smoothstep(1.84,2.7,zoom));
     cells *= 1.+crest*.12*inside;
     cells += max(crest,0.) * vec3(.014,.039,.042) * inside;
   } else cells=base;

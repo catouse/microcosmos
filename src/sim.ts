@@ -2,6 +2,7 @@
 export const STEP = 1 / 60
 export const RADIUS = 2100
 export const MAX_EDDIES = 32
+export const MAX_CURRENT = 480
 export const TAU = Math.PI * 2
 export const lengths = { volvox: 112, paramecium: 184, rotifer: 280, daphnia: 490, tardigrade: 346 }
 export type Species = keyof typeof lengths
@@ -36,6 +37,7 @@ export interface Animal extends Pose {
   vy: number
   alarm: number
   escape: number
+  dart?: boolean
   division: number
   fissions: number
   pattern?: number
@@ -75,6 +77,7 @@ export type World = {
   animals: Animal[]
   cells: Cell[]
   eddies: Eddy[]
+  wakes: Eddy[]
   events: SimEvent[]
   nutrients: number
   released: number
@@ -148,7 +151,7 @@ function record(w: World, kind: EventKind, actor: number, cell: number) {
 
 export function createWorld(seed = 26): World {
   const rand = random(seed)
-  const w: World = { tick: 0, seed, random: rand, nextId: 1, cells: [], animals: [], eddies: [], events: [],
+  const w: World = { tick: 0, seed, random: rand, nextId: 1, cells: [], animals: [], eddies: [], wakes: [], events: [],
     nutrients: 36, released: 0, consumed: 0, births: 0, supply: 0, planktonSupply:0, feedRequested: false }
   // The toe of the first rotifer is anchored to the end of a filament.
   addAnimal(w, 'rotifer', -38, -14, 0, .38)
@@ -181,17 +184,28 @@ export function stir(w: World, x: number, y: number, vx: number, vy: number, rad
   w.eddies.push({x, y, vx: vx * limit, vy: vy * limit, radius: clamp(radius, 48, 670), birth: w.tick})
 }
 
-export function current(w: World, x: number, y: number, out: XY) {
+export function current(w: World, x: number, y: number, out: XY, tick=w.tick) {
   let dx = 0, dy = 0
-  for (const e of w.eddies) {
-    const u = (x - e.x) / e.radius, v = (y - e.y) / e.radius
-    const d = u*u + v*v
-    if (d > 3.2) continue
-    const k = Math.exp(-2.5 * d - (w.tick - e.birth) * STEP * 3.4)
+  const n=w.eddies.length
+  for(let i=0;i<n+w.wakes.length;i++) {
+    const e=i<n?w.eddies[i]:w.wakes[i-n]
+    const rx=x-e.x,ry=y-e.y
+    if(rx*rx+ry*ry>9*e.radius*e.radius) continue
+    // Entrain nearby water first. The core translates downstream as the
+    // return lobes spread. Both motion and optics sample this same velocity.
+    const age=(tick-e.birth)*STEP
+    if(age< -1e-9) continue
+    const drift=.56*age/(1+2.8*age)
+    const width=e.radius*(1+.34*age)
+    const u=(rx-e.vx*drift)/width, v=(ry-e.vy*drift)/width
+    const d=u*u+v*v
+    const front=Math.min(1.51,.19+age*5.4)
+    if(d>=(front+.39)**2) continue
+    const k=(1-smooth(front*front,(front+.39)**2,d))*Math.exp(-2.5*d-3.4*age)
     dx += k * (e.vx * (1 - 2.65 * v * v) + e.vy * (2.65 * u * v))
     dy += k * (e.vy * (1 - 2.65 * u * u) + e.vx * (2.65 * u * v))
   }
-  const cap = 480 / Math.sqrt(480 * 480 + dx * dx + dy * dy)
+  const cap = MAX_CURRENT / Math.sqrt(MAX_CURRENT * MAX_CURRENT + dx * dx + dy * dy)
   out.x = dx * cap
   out.y = dy * cap
   return out
@@ -348,6 +362,17 @@ export function seta(q:ReturnType<typeof thoracicLimb>,j:number,load=0) {
     ex:x-26+q.dx*.57-j*.86+2.3*lag+bend+.74*Math.sin(j*2.34)-.74*pressure-spread,
     ey:y-32+11*Math.sin(j*.11)-3*lag+1.15*bend+.95*Math.cos(j*1.65)+1.12*pressure+.7*spread}
 }
+// The two second antennae are slightly out of phase. The centre of the
+// spreading branches is both the sensing site and the source of the wake.
+export function antennaStroke(beat:number,front:boolean) {
+  const phase=beat+(front?0:.38),dy=front?1:-1
+  const a=(front?1.18:-.97)+dy*(-.67*Math.cos(phase)+.07*Math.sin(phase*2))
+  const x=121,y=dy*18+19
+  const elbowX=x+57*Math.cos(a),elbowY=y+57*Math.sin(a)
+  const theta=a+dy*(.36-.22*Math.cos(phase-.24))
+  return {phase,dy,a,x,y,elbowX,elbowY,tipX:elbowX+103*Math.cos(theta),tipY:elbowY+103*Math.sin(theta)}
+}
+
 export function sieve(t:number,load=0) {
   const q=seta(thoracicLimb(2,t),8,load)
   const b=.71, a=1-b
@@ -521,6 +546,15 @@ export function clawTarget(a:Animal,p:Pose,i:number,near:boolean,t:number,feet=f
   return {x:dx*Math.cos(p.a)+dy*Math.sin(p.a), y:dy*Math.cos(p.a)-dx*Math.sin(p.a), lift,phase,stride,slope,load}
 }
 
+// Half the local curl rotates the colony. A uniform translation exerts
+// no torque, and passing on opposite sides reverses the sign of the turn.
+function rotation(w:World,a:Animal) {
+  const r=43*a.size
+  const across=current(w,a.x+r,a.y,water).y-current(w,a.x-r,a.y,water).y
+  const along=current(w,a.x,a.y+r,water).x-current(w,a.x,a.y-r,water).x
+  return clamp((across-along)/(4*r),-2.8,2.8)
+}
+
 function move(w: World, a: Animal, t: number) {
   const p = a.previous, h = a.anchor
   p.x = a.x; p.y = a.y; p.z = a.z; p.a = a.a; p.phase = a.phase; p.contraction = a.contraction
@@ -531,17 +565,45 @@ function move(w: World, a: Animal, t: number) {
   a.alarm = Math.max(0, a.alarm - STEP)
   current(w, a.x, a.y, water)
   const fx = water.x, fy = water.y
-  const push = Math.hypot(fx, fy)
-  // A small jet in a close-up may hit only a distal appendage. Sense it
-  // there, but retain the water velocity at the centre for body drift.
-  if(w.eddies.length && push<=54 && (a.species==='tardigrade' || a.species==='daphnia')) {
-    const tip=a.species==='tardigrade'?clawTarget(a,a,3,true,t):sieve(t)
-    const at=a.prey && a.filtering>=STRAIN?a.prey:point(a,tip.x*a.size,tip.y*a.size)
-    current(w,at.x,at.y,water)
-  }
-  if (Math.hypot(water.x,water.y) > 54) {
-    if (!a.alarm) a.escape = Math.atan2(water.y, water.x) + (a.id % 2 ? 1.1 : -1.1)
-    a.alarm = a.species === 'rotifer' ? 1.5 : 1.18
+  const moving=w.eddies.length || w.wakes.length
+  // Keep translation tied to the centre. A narrow stroke on an appendage
+  // can still turn a swimmer or load a planted foot.
+  let loadX=fx,loadY=fy,side=0,rear=false
+  if(moving) {
+    const sense=(at:XY,flank=0,tail=false)=>{
+      current(w,at.x,at.y,water)
+      if(water.x*water.x+water.y*water.y<=loadX*loadX+loadY*loadY) return
+      loadX=water.x; loadY=water.y; side=flank; rear=tail
+    }
+    if(a.species==='daphnia') {
+      for(const front of [true,false]) {
+        const tip=antennaStroke(a.phase,front)
+        sense(point(a,tip.tipX*a.size,tip.tipY*a.size),tip.dy)
+      }
+      const comb=sieve(t)
+      sense(a.prey && a.filtering>=STRAIN?a.prey:point(a,comb.x*a.size,comb.y*a.size),-1)
+    } else if(a.species==='tardigrade') {
+      const feet=footContacts(a,a)
+      for(const i of [0,3]) {
+        const tip=clawTarget(a,a,i,true,t,feet)
+        sense(point(a,tip.x*a.size,tip.y*a.size))
+      }
+    } else if(a.species==='paramecium') {
+      sense(point(a,76*a.size,0))
+      sense(point(a,-76*a.size,0),0,true)
+    }
+    if(Math.hypot(loadX,loadY)>54) {
+      if(!a.alarm) {
+        if(a.species==='paramecium') a.dart=rear
+        const cross=loadY*Math.cos(a.a)-loadX*Math.sin(a.a)
+        // Turn away from a struck antenna, or leave a broad current on
+        // the oblique course closest to the swimmer's original heading.
+        a.escape=a.dart?a.a:side?a.a-side*1.32:Math.atan2(loadY,loadX)+(cross<0?1.1:-1.1)
+        a.alarm=1.18
+      }
+      // A sustained current delays recovery without restarting the reversal.
+      a.alarm=a.species==='rotifer'?1.5:Math.max(a.alarm,.55)
+    }
   }
   const panic = a.alarm > 0
   const wave = Math.sin(t * .84 + h.phase)
@@ -553,7 +615,14 @@ function move(w: World, a: Animal, t: number) {
   if (a.species === 'rotifer') {
     const toe = point(h, -143 * s, 0)
     a.contraction = mix(a.contraction, panic ? 1 : .022 * (1 + wave), panic ? .23 : .041)
-    a.a = mix(a.a, h.a + .062 * wave + .041 * depth + (fy * Math.cos(h.a) - fx * Math.sin(h.a)) * .0015, .064)
+    // Flow at the crown has a longer lever arm about the fixed toe.
+    if(moving) {
+      const m=mouth(p,s)
+      current(w,m.x,m.y,water)
+      const lever=.64*smooth(30,122,Math.hypot(water.x,water.y))
+      loadX=mix(fx,water.x,lever); loadY=mix(fy,water.y,lever)
+    }
+    a.a = mix(a.a, h.a + .062 * wave + .041 * depth + (loadY * Math.cos(h.a) - loadX * Math.sin(h.a)) * .0015, .064)
     const length = 143 * (1 - .49 * a.contraction) * s
     a.x = toe.x + Math.cos(a.a) * length
     a.y = toe.y + Math.sin(a.a) * length
@@ -569,14 +638,18 @@ function move(w: World, a: Animal, t: number) {
     const left=bedY(a,x-106,t,feet), right=bedY(a,x+106,t,feet)
     const height=103-16*a.contraction+1.9*Math.sin(a.phase*2)
     const body=point(h,x*s,(height+left*.28+right*.28+bedY(a,x,t,feet)*.44)*s)
-    a.x=body.x+a.contraction*fx*.009
-    a.y=body.y+a.contraction*fy*.009
+    // The feet stay on the bed as load shifts from one end to the other.
+    a.vx=mix(a.vx,loadX,.21)
+    a.vy=mix(a.vy,loadY,.21)
+    a.x=body.x+a.contraction*a.vx*.009
+    a.y=body.y+a.contraction*a.vy*.009
     a.a=h.a+Math.atan2(right-left,212)+.012*Math.sin(a.phase)
     return
   }
   if (a.species === 'volvox') {
-    a.phase += STEP * (.34 + push * .007)
-    a.a += STEP * (.14 + (fy - fx) * .004)
+    const spin=moving?rotation(w,a):0
+    a.phase += STEP * (.34 + Math.abs(spin)*.61)
+    a.a += STEP * (.14 + spin)
     const k = .17
     a.vx = mix(a.vx, fx + 7 * wave + (h.x - a.x) * k, .094)
     a.vy = mix(a.vy, fy + 6 * depth + (h.y - a.y) * k, .094)
@@ -587,9 +660,9 @@ function move(w: World, a: Animal, t: number) {
     const desired = panic ? a.escape : a.a + wave * .51 + .27 + turn * 2.7
     const delta = angleDelta(desired - a.a)
     const steering = mix(delta, angleDelta(center - a.a), panic ? 0 : returnHome)
-    a.a += clamp(steering, -1.4, 1.4) * STEP * (panic ? 4.2 : flea ? .79 : 1.66)
-    const retreat = !flea && a.alarm > .86
-    a.phase += STEP * (flea ? (panic ? 10 : 4.25) : retreat ? -17 : 17)
+    const retreat = !flea && !a.dart && a.alarm > .86
+    a.a += clamp(steering, -1.4, 1.4) * STEP * (retreat ? .87 : panic ? 4.2 : flea ? .79 : 1.66)
+    a.phase += STEP * (flea ? (panic ? 10 : 4.25) : retreat ? -17 : panic && a.dart ? 29 : 17)
     const thrust = flea ? Math.max(0, Math.sin(a.phase)) ** 5 : 1
     const swim = flea ? (panic ? 440 : 154) * thrust + 4 : (panic ? (retreat ? -112 : 125) : 61 + 18 * depth)
     const speed = swim * s * (1 - a.division * .85)
@@ -704,6 +777,7 @@ function drift(w: World, c: Cell, t: number) {
 
 export function step(w: World) {
   const t = ++w.tick * STEP
+  while(w.wakes.length && (w.tick-w.wakes[0].birth)*STEP>1.2) w.wakes.shift()
   while (w.eddies.length && (w.tick - w.eddies[0].birth) * STEP > 2) w.eddies.shift()
   w.supply -= STEP
   w.planktonSupply-=STEP
@@ -719,7 +793,19 @@ export function step(w: World) {
   for (let i = w.cells.length - 1; i >= 0; i--) drift(w, w.cells[i], t)
   for (let i = w.animals.length - 1; i >= 0; i--) move(w, w.animals[i], t)
   for (const a of w.animals) separate(w, a)
-  for (const a of w.animals) if(a.species==='daphnia') strain(w,a,t)
+  // Emit at the power stroke, after every animal has sampled the same
+  // field. Wakes are regenerated by replay and never recorded as gestures.
+  for (const a of w.animals) if(a.species==='daphnia') {
+    strain(w,a,t)
+    if(!a.alarm) continue
+    for(const front of [true,false]) {
+      const tip=antennaStroke(a.phase,front)
+      if(Math.cos(tip.phase)>0 || Math.cos(tip.phase-a.phase+a.previous.phase)<=0) continue
+      const at=point(a,tip.tipX*a.size,tip.tipY*a.size)
+      const angle=a.a-.16*tip.dy
+      w.wakes.push({x:at.x,y:at.y,vx:-47*Math.cos(angle),vy:-47*Math.sin(angle),radius:164*a.size,birth:w.tick})
+    }
+  }
 }
 
 // A reproducible, interactive observation of a well-fed specimen. Warm up

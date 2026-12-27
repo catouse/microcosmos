@@ -12,7 +12,7 @@ export function moment(w:World,a:Animal,frame:number,initialPhase:number,wasAlar
   if(a.alarm && !wasAlarmed) {
     switch(a.species) {
       case 'volvox': return cue('翻滚','随水流翻滚',3)
-      case 'paramecium': return a.division?cue('暂缓','分裂暂停，避开水流',3):cue('退避','反向划动',3)
+      case 'paramecium': return a.division?cue('暂缓','分裂暂停，避开水流',3):a.dart?cue('前游','尾部受扰，加速前游',3):cue('退避','反向划动',3)
       case 'rotifer': return cue('缩回','收缩轮冠',3)
       case 'daphnia': return cue('跳跃','划动触角避让',3)
       case 'tardigrade': return cue('抓紧','收拢足肢，抓紧藻丝',3)

@@ -3,7 +3,32 @@ import assert from 'node:assert/strict'
 import { createWorld, step, mouth, point, pose, stir, STEP } from '../src/sim.ts'
 import { Field } from '../src/field.ts'
 import { Mesh, CHLOROPLAST } from '../src/mesh.ts'
+import { focalPlane } from '../src/optics.ts'
+import { scaleAtOne } from '../src/camera.ts'
 import { volvox } from '../src/plankton.ts'
+
+test('a dive scans from the near layer without replacing the specimen at low power',()=>{
+  const w=createWorld(),f=new Field(w),g=new Mesh()
+  const v={width:1024,height:680,axis:.459,x:0,y:0,zoom:1,focus:-17}
+  const before=f.snapshot()
+  let plane=focalPlane(v)
+  const counts=[]
+  assert.ok(plane>100)
+  for(const zoom of [1,1.02,1.26,1.27,1.28,1.65,2.12,2.8,3.12,6.7]) {
+    v.zoom=zoom
+    v.scale=zoom*scaleAtOne(v.width,v.height)
+    const z=focalPlane(v)
+    assert.ok(z<=plane && z>=v.focus)
+    plane=z
+    f.render(g,w,v,0,1,0)
+    assert.equal(g.count>0,zoom>1)
+    counts.push(g.vertices)
+  }
+  assert.ok(counts[1]<counts[2] && counts[2]<counts[5])
+  assert.equal(plane,v.focus)
+  assert.deepEqual(f.snapshot(),before)
+  assert.equal(w.tick,0)
+})
 
 test('zoom resolves additional Volvox cells without replacing the visible ones',()=>{
   const a=createWorld().animals.find(a=>a.species==='volvox')

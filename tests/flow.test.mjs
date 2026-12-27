@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {createWorld, current, mouth, step, STEP} from '../src/sim.ts'
-import {scaleAtOne} from '../src/camera.ts'
+import {antennaStroke, clawTarget, createWorld, current, MAX_CURRENT, mouth, point, step, STEP, stir} from '../src/sim.ts'
+import {flowSize, sampleFlow} from '../src/optics.ts'
+import {scaleAtOne, toWorld} from '../src/camera.ts'
 import {WaterStroke} from '../src/flow.ts'
 import {Recording} from '../src/playback.ts'
 
@@ -69,4 +70,112 @@ test('a reversal inside a single paint retains the turn without stirring during 
   assert.ok(w.eddies.some(e=>e.vx>0) && w.eddies.some(e=>e.vx<0))
   assert.ok(Math.abs(w.eddies.reduce((s,e)=>s+Math.abs(e.vx),0)-46*10.5)<1e-7)
   assert.equal(stroke.apply(w,view,1000),false)
+})
+
+test('one disturbance reaches different neighbours in sequence and leaves distant animals alone',()=>{
+  const w=createWorld(),hit=new Map()
+  stir(w,-4,-52,430,0,560)
+  const [rotifer,swimmer,colony,flea,bear]=w.animals
+  for(let i=0;i<32;i++) {
+    step(w)
+    for(const a of w.animals) if(a.alarm && !hit.has(a)) hit.set(a,w.tick)
+  }
+  assert.equal(hit.get(rotifer),1)
+  assert.ok(hit.get(swimmer)<hit.get(colony) && hit.get(colony)<hit.get(flea) && hit.get(flea)<hit.get(bear))
+  assert.ok(rotifer.contraction>.9 && bear.contraction>.7 && flea.phase>flea.anchor.phase+4)
+  assert.ok(colony.x>colony.anchor.x && w.wakes.length>0)
+  assert.ok(!hit.has(w.animals.at(-1)))
+  for(let i=0;i<200;i++) step(w)
+  assert.equal(w.eddies.length+w.wakes.length,0)
+  assert.ok(w.animals.every(a=>!a.alarm))
+})
+
+test('the flow seen through the lens includes early strokes and respects the axes after zoom and pan',()=>{
+  const w=createWorld(), grid=new Uint8Array(flowSize*flowSize*2)
+  stir(w,127,-38,380,-121,202)
+  for(let i=0;i<8;i++) stir(w,-1370,i*70,-302,117,110)
+  assert.equal(current(w,273,-38,{}).x,0)
+  for(let i=0;i<9;i++) step(w)
+  assert.ok(current(w,273,-38,{}).x>current(w,-19,-38,{}).x)
+  for(const v of [{width:390,height:844,axis:.443,x:-42,y:14,scale:.68},
+                   {width:1366,height:768,axis:.459,x:175,y:-30,scale:9.1}]) {
+    sampleFlow(w,v,w.tick-.25,grid)
+    let peak=0
+    for(let j=0;j<flowSize;j++) for(let i=0;i<flowSize;i++) {
+      const pos=toWorld(v,(i+.5)*v.width/flowSize,(1-(j+.5)/flowSize)*v.height)
+      const speed=current(w,pos.x,pos.y,{},w.tick-.25)
+      peak=Math.max(peak,speed.x)
+      for(const [k,value] of [speed.x,speed.y].entries()) {
+        const u=(grid[2*(j*flowSize+i)+k]-128)*MAX_CURRENT/127
+        assert.ok(Math.abs(value-u)<=MAX_CURRENT/254)
+      }
+    }
+    assert.ok(peak>155)
+  }
+})
+
+test('a stroke at the anterior reverses the cilia, a posterior stroke accelerates forward swimming',()=>{
+  for(const sign of [1,-1]) {
+    const w=createWorld(),a=w.animals[1],p={...a}
+    const tip=point(a,sign*76*a.size,0)
+    stir(w,tip.x,tip.y,381,0,48)
+    assert.equal(current(w,a.x,a.y,{}).x,0)
+    for(let i=0;i<9;i++) step(w)
+    const displacement=(a.x-p.x)*Math.cos(p.a)+(a.y-p.y)*Math.sin(p.a)
+    assert.ok(a.alarm && -sign*displacement>8 && -sign*(a.phase-p.phase)>2)
+  }
+})
+
+test('the side of the jet determines colony spin and the loaded antenna determines the escape turn',()=>{
+  for(const side of [-1,0,1]) {
+    const w=createWorld(),colony=w.animals[2],flea=w.animals[3]
+    stir(w,colony.x,colony.y+side*47,381,0,107)
+    if(side) {
+      const tip=antennaStroke(flea.phase,side>0)
+      const at=point(flea,tip.tipX*flea.size,tip.tipY*flea.size)
+      stir(w,at.x,at.y,381,0,48)
+    }
+    step(w)
+    const spin=colony.a-colony.previous.a-.14*STEP
+    if(!side) assert.ok(Math.abs(spin)<1e-9)
+    else {
+      assert.ok(-side*spin>.01)
+      assert.ok(flea.alarm && -side*(flea.a-flea.previous.a)>.05)
+    }
+  }
+})
+
+test('a flea wake moves a nearby colony without becoming another user gesture',()=>{
+  const w=createWorld(),control=createWorld(),replay=createWorld(),recording=new Recording()
+  const flea=w.animals[3]
+  stir(w,flea.x,flea.y,380,0,48)
+  recording.record(w)
+  const launches=[]
+  for(let i=0;i<90;i++) {
+    recording.apply(control)
+    recording.apply(replay)
+    step(w); step(control); step(replay)
+    control.wakes.length=0
+    if(w.wakes.at(-1)?.birth===w.tick) {
+      launches.push(w.tick)
+      recording.record(w)
+    }
+    assert.deepEqual(w.wakes,replay.wakes)
+  }
+  assert.ok(launches.length>=2 && launches[0]<launches[1])
+  assert.equal(recording.actions.size,1)
+  const a=w.animals[2],b=control.animals[2]
+  assert.ok(Math.hypot(a.x-b.x,a.y-b.y)>.6 && !a.alarm)
+  assert.deepEqual(a,replay.animals[2])
+})
+
+test('a narrow disturbance at either end of the substrate braces the tardigrade',()=>{
+  for(const i of [0,3]) {
+    const w=createWorld(),a=w.animals[4]
+    const tip=clawTarget(a,a,i,true,0),at=point(a,tip.x*a.size,tip.y*a.size)
+    stir(w,at.x,at.y,350,0,48)
+    assert.equal(current(w,a.x,a.y,{}).x,0)
+    for(let j=0;j<30;j++) step(w)
+    assert.ok(a.alarm && a.contraction>.8)
+  }
 })

@@ -1,16 +1,14 @@
 import {Mesh, VACUOLE, GLASS, PIGMENT, FLESH, SHELL, CHLOROPLAST, BLOOM, type Knot} from './mesh.ts'
-import {TAU, random, smooth, mix, clawTarget, footContacts, interpolate, mealAge, daphniaGut, thoracicLimb, seta, TRANSIT,
+import {TAU, random, smooth, mix, clawTarget, footContacts, interpolate, mealAge, antennaStroke, daphniaGut, thoracicLimb, seta, TRANSIT,
   type Animal, type Pose} from './sim.ts'
 import {pearl, gold, amber, ice, granules, alga, algaAngle} from './plankton.ts'
 
 const {sin,cos} = Math
-function antenna(g: Mesh, phase: number, front: boolean) {
+function antenna(g: Mesh, beat: number, front: boolean) {
   // Forward thrust peaks at sin(phase)=1 in the swimmer. Setae fan out
   // during that backward stroke and trail the branches on the return.
-  const dy=front?1:-1, a = (front ? 1.18 : -.97) + dy*(-.67*cos(phase)+.07*sin(phase*2))
+  const {phase,dy,a,x,y,elbowX,elbowY}=antennaStroke(beat,front)
   const fan=.69+.31*sin(phase)
-  const x=121, y=dy*18+19
-  const elbowX=x+57*cos(a), elbowY=y+57*sin(a)
   const k=front?1:.63
   g.loft([[x-14,y-3,4],[x,y,10],[x+33*cos(a),y+33*sin(a),6.8],[elbowX,elbowY,4]],0xbad8db,k,SHELL)
   g.hair(x,y,x+32*cos(a),y+32*sin(a),elbowX,elbowY,1.82,pearl,.81*k,.69)
@@ -125,7 +123,7 @@ export function daphnia(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
     g.hair(x,y,x-2,y+2,x-7,y+7,.77,pearl,.7)
   }
   g.section(-55)
-  antenna(g,p.phase+.38,false)
+  antenna(g,p.phase,false)
   g.loft(shell,0x9fc8d6,.72,GLASS)
   g.loft([[-162,28,2],[-124,54,11],[-63,75,15],[22,90,13],[77,83,14],[123,53,6],[160,35,1]],0xc4d4ad,.79,GLASS)
   g.section(-11)
