@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createWorld, step, mouth, point, pose, stir, STEP } from '../src/sim.ts'
 import { Field } from '../src/field.ts'
-import { Mesh, CHLOROPLAST } from '../src/mesh.ts'
+import { Mesh, FLOATS, CHLOROPLAST } from '../src/mesh.ts'
 import { focalPlane } from '../src/optics.ts'
-import { scaleAtOne } from '../src/camera.ts'
+import { Camera, scaleAtOne } from '../src/camera.ts'
 import { volvox } from '../src/plankton.ts'
 
 test('a dive scans from the near layer without replacing the specimen at low power',()=>{
@@ -28,6 +28,72 @@ test('a dive scans from the near layer without replacing the specimen at low pow
   assert.equal(plane,v.focus)
   assert.deepEqual(f.snapshot(),before)
   assert.equal(w.tick,0)
+})
+
+test('a filament gains subdivisions with scale, keeping its root, tip and depth curve',()=>{
+  const g=new Mesh()
+  let previous=0
+  for(const scale of [.08,.25,.45,1,3,8,26]) {
+    g.reset(scale)
+    g.hair(0,0,5,4,12,0,.35,0xffffff,1,.2,16,[0,6,2])
+    const n=g.vertices/2-1
+    assert.ok(n>previous)
+    previous=n
+    const sample=i=>{
+      const k=2*i*FLOATS
+      return [0,1,9].map(j=>(g.data[k+j]+g.data[k+j+FLOATS])*.5)
+    }
+    const expected=t=>[10*t+2*t*t,8*(1-t)*t,12*t-10*t*t]
+    for(let i=0;i<=n;i++) {
+      const p=sample(i),at=expected(i/n)
+      p.forEach((x,j)=>assert.ok(Math.abs(x-at[j])<1e-5))
+      if(!i) continue
+      const last=sample(i-1),mid=expected((i-.5)/n)
+      p.forEach((x,j)=>assert.ok(Math.abs((x+last[j])*.5-mid[j])*scale<.091))
+    }
+  }
+})
+
+test('cropping preserves every intersecting strip and its depth, including the defocused fringe',()=>{
+  const w=createWorld(26),f=new Field(w),c=new Camera(),v=c.view
+  const full=new Mesh(),crop=new Mesh()
+  full.inView=()=>true
+  // Compare whole quads, including spans whose vertices are all off screen.
+  function intersecting(g) {
+    const output=[]
+    for(let i=0;i<g.count;i+=6) {
+      const first=g.indices[i]*FLOATS
+      let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity
+      for(let j=first;j<first+4*FLOATS;j+=FLOATS) {
+        const x=(g.data[j]-v.x)*v.scale+v.width*.5,y=(v.y-g.data[j+1])*v.scale+v.height*v.axis
+        left=Math.min(left,x); right=Math.max(right,x)
+        top=Math.min(top,y); bottom=Math.max(bottom,y)
+      }
+      if(right>=-9 && left<=v.width+9 && bottom>=-9 && top<=v.height+9)
+        output.push(...g.colors.subarray(first,first+4*FLOATS))
+    }
+    return new Uint32Array(output)
+  }
+  for(let i=0;i<85;i++){step(w);f.advect(w)}
+  let saved=0,total=0
+  for(const [width,height] of [[390,844],[844,390]]) {
+    c.resize(width,height)
+    for(const a of w.animals.slice(0,5)) {
+      c.travel(a,true,true)
+      c.update(STEP,.48)
+      for(const zoom of [v.zoom,400]) {
+        c.zoomTo(zoom)
+        c.update(1,.48)
+        for(const g of [crop,full]) f.render(g,w,v,84.48*STEP,.48,a.id)
+        const visible=intersecting(full)
+        assert.ok(visible.length)
+        assert.deepEqual(intersecting(crop),visible,a.species+' '+width+' '+zoom)
+        saved+=full.vertices-crop.vertices
+        total+=full.vertices
+      }
+    }
+  }
+  assert.ok(saved>total*.25)
 })
 
 test('zoom resolves additional Volvox cells without replacing the visible ones',()=>{

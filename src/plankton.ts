@@ -55,7 +55,7 @@ function lattice(count:number) {
   const sites=Array.from({length:count},(_,i)=>{
     const k=(i+.5)*2/count-1,rho=sqrt(1-k*k),theta=i*2.399963
     const c=cos(theta),s=sin(theta)
-    return {k,rho,c,s,y:rho*c,z:rho*s,delay:7.9*Math.acos(k)+.26*s,links:[] as number[]}
+    return {k,rho,c,s,y:rho*c,z:rho*s,radius:.94+.135*sin(18.3*i),delay:7.9*Math.acos(k)+.26*s,links:[] as number[]}
   })
   for(const [i,a] of sites.entries()){
     for(const gap of [1,2,3,5,8,13,21,34,55,89]){
@@ -101,18 +101,22 @@ function colony(g:Mesh,x:number,y:number,z:number,r:number,phase:number,t:number
   const rotate=colonyFrame(phase)
   const sites=main?somatic:juvenile
   const cr=r/sqrt(sites.length)*(main?1.23:1.33)
-  const fill=smooth(main?16:4,main?57:18,g.px*r)
-  const normals=sites.map(s=>rotate(s.k,s.y,s.z))
+  const size=g.px*r
+  const sparse=smooth(main?6:2,main?13:4,size)
+  const fill=smooth(main?19:5,main?57:18,size)
+  const normals:Position[]=[]
   // Cells overlap in projection at the rim. Keep their occlusion order
   // continuous when one crosses from the rear hemisphere to the front.
   const order:number[]=[]
-  for(let i=0;i<sites.length;i+=fill?1:3){
-    const n=normals[i]
+  for(let i=0;i<sites.length;i+=fill?1:sparse?3:9){
+    const s=sites[i],n=normals[i]=rotate(s.k,s.y,s.z)
     if(!visible || visible(x+n.x*r,y+n.y*r,main?14:cr*3.5)) order.push(i)
   }
   order.sort((i,j)=>normals[i].z-normals[j].z)
   const detail=smooth(3.8,12.5,cr*g.px)
   const filaments=main?smooth(57,160,g.px*r):0
+  // Keep the projected area of the green cells as intermediate sites resolve.
+  const cellRadius=cr*(1+.56*(1-fill))*sqrt(3/(1+2*sparse))
   const haze=g.section(z)
   const clear=1-.75*smooth(.3,2,haze)
   g.dot(x,y,r*1.38,0x6cdb69,(main?.08:.13)*clear,BLOOM)
@@ -124,10 +128,10 @@ function colony(g:Mesh,x:number,y:number,z:number,r:number,phase:number,t:number
       const n=normals[i]
       if((n.z>=0)!==front) continue
       const site=sites[i],px=x+n.x*r,py=y+n.y*r,pz=z+n.z*r
-      const radius=cr*(.94+.135*sin(18.3*i))*(1+.56*(1-fill))
+      const radius=cellRadius*site.radius
       g.material(17*i-px,1,31*i%139-py)
       const blur=g.section(pz)
-      const alpha=(i%3?fill:1)*(.84+.13*n.z)*(1-.8*smooth(.32,2,blur))
+      const alpha=(i%3?fill:i%9?sparse:1)*(.84+.13*n.z)*(1-.8*smooth(.32,2,blur))
       const fine=detail*alpha*(1-smooth(.45,1.65,blur))
       if(fine>.01){
         for(const index of site.links){
@@ -289,6 +293,14 @@ function contractileVacuole(g:Mesh,x:number,y:number,size:number,side:number,tim
   g.dot(x,y,7.2*k*size,pearl,1,VACUOLE)
 }
 
+// Locations, lengths and wave delays stay attached to the pellicle. Only
+// the body deformation and the phase of each stroke change between draws.
+const cilia=Array.from({length:230},(_,i)=>{
+  const u=TAU*(i+.12*sin(i*13.58))/230,c=cos(u)
+  return {c,ny:sin(u),delay:u*17+.36*sin(u*4),
+    length:6.4+1.3*sin(7*u+1.5)+sin(11*u)+.53*sin(i*47)+3.4*smooth(.97,1,-c)}
+})
+
 export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
   g.material(a.textureX,a.size)
   const seed=a.pattern??a.id, rear=rearPattern(a)
@@ -297,7 +309,7 @@ export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
   const swell=smooth(.03,.79,split), waist=smooth(.21,.94,split), duplication=smooth(.11,.68,split)
   const lobe=(x:number)=>33.5*sqrt(Math.max(0,1-x*x))*(1+.14*x+.037*sin(x*7.3))
   const wave=(x:number,id:number)=>(2.4*sin(x*3.5+t*3+id)+2*sin(x*2.2+1))*(1-smooth(.73,1,Math.abs(x)))
-  const ripple=(x:number)=>mix(wave(x,seed),.78*wave(2*x-(x<0?-1:1),x<0?rear:seed),waist)
+  const ripple=(x:number)=>waist===0?wave(x,seed):mix(wave(x,seed),.78*wave(2*x-(x<0?-1:1),x<0?rear:seed),waist)
   // Withdraw the facing poles to leave a short bridge. After it breaks,
   // each newborn rounds off its own pole over the first fraction of a second.
   const newborn=a.fissions?1:a.pattern?-1:0
@@ -328,21 +340,22 @@ export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
         outline.push([f*bridge,ripple(0),width(0)*(1-.38*smooth(.795,.94,split)*(1-f*f))])
     } else outline.push([axial(x),ripple(x),width(x)])
   }
-  const fine=smooth(.32,1.02,g.px)
+  const fine=smooth(.48,1.02,g.px)
+  const density=smooth(.17,.32,g.px)
   const coat=(side:number,strength:number)=>{
     if(!strength) return
-    for(let i=0;i<230;i+=fine?1:2){
-      const u=TAU*(i+.12*sin(i*13.58))/230, c=cos(u), sy=sin(u)>0?1:-1
+    for(let i=0;i<cilia.length;i+=fine?1:density?2:4){
+      const {c,ny,delay,length}=cilia[i],sy=ny>0?1:-1
       const x=side?(c+side)*.5:c, x0=axial(x,side || Math.sign(x)), y0=ripple(x)+sy*width(x)
-      const phi=u*17-p.phase*1.38+.36*sin(u*4)
-      const k=(6.4+1.3*sin(7*u+1.5)+sin(11*u)+.53*sin(i*47)+3.4*smooth(.97,1,-c))*size
-      const nx=.47*mix(x,c,waist), ny=sin(u), l=Math.hypot(nx,ny)||1
+      const phi=delay-p.phase*1.38,k=length*size
+      const nx=.47*mix(x,c,waist), l=sqrt(nx*nx+ny*ny)||1
       const tx=ny/l, ty=-nx/l
       const swing=(3.2*sin(phi+.44*sin(phi))-2.8*sy)*size
       const brush=size*(4+1.14*sin(phi))
       const fade=side?smooth(.035,.17,1+c*side):mix(tips,1,smooth(.035,.17,1+c*newborn))
+      const coverage=i%2?fine:i%4?density:2-density
       g.hair(x0,y0,x0+nx/l*brush+tx*sin(phi+1.6)*2*size,y0+ny/l*brush+ty*sin(phi+1.6)*2*size,
-        x0+nx/l*k+tx*swing,y0+ny/l*k+ty*swing,.35*size,0xbaf7ed,.74*strength*fade*(i%2?fine:1),.18,5)
+        x0+nx/l*k+tx*swing,y0+ny/l*k+ty*swing,.35*size,0xbaf7ed,.74*strength*fade*coverage,.18,5)
     }
   }
   const renewal=smooth(.41,.9,split)

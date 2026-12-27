@@ -202,7 +202,8 @@ export function daphnia(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
     const y=i/16
     g.hair(-171,37,14,161-297*y,102,77-137*y,.73,0xb9e2eb,.33,.54,18)
   }
-  for(let i=0;i<495;i++){
+  const grains=Math.ceil(495*Math.min(1,g.px/.5))
+  for(let i=0;i<grains;i++){
     const b=rand()*TAU, r=Math.sqrt(rand())
     g.dot(-12+cos(b)*r*132,7+sin(b)*r*109,.5+rand()*1.54, i%3 ? pearl : gold,.22+.32*rand())
   }
@@ -359,8 +360,9 @@ export function tardigrade(g: Mesh, a: Animal, p: Pose, t: number) {
         j===0?3.91:1.4,j%2===0?0x694328:0xffdeb0,j===0?.59:.47,.25,18)
     }
   }
-  const detail=smooth(.33,.91,g.px)
-  for(let i=0;i<(detail?937:246);i++){
+  const detail=smooth(.5,.91,g.px)
+  const grains=detail?937:Math.ceil(246*Math.min(1,g.px/.4))
+  for(let i=0;i<grains;i++){
     const v=1+rand()*(body.length-3), idx=Math.floor(v)
     const q=body[idx],b=body[idx+1],f=v-idx
     const x=q[0]+f*(b[0]-q[0]), r=q[2]+f*(b[2]-q[2])

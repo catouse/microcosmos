@@ -1,4 +1,5 @@
 import { clamp, smooth } from './sim.ts'
+import type { View } from './optics.ts'
 
 // Each strip carries cross-section, tangent and taper. The shader reconstructs
 // the rounded front surface at pixel resolution, even inside one membrane.
@@ -7,9 +8,10 @@ export const GLASS = 0, FLESH = 1, THREAD = 2, BEAD = 3, VACUOLE = 4, DUST = 5,
 export type Knot = [number, number, number]
 export const FLOATS = 12
 export class Mesh {
-  data = new Float32Array(65536 * FLOATS)
+  private capacity=65536
+  data = new Float32Array(this.capacity * FLOATS)
   colors = new Uint32Array(this.data.buffer)
-  indices = new Uint32Array(65536 * 3)
+  indices = new Uint32Array(this.capacity * 3)
   vertices = 0
   count = 0
   private cx = 0
@@ -27,6 +29,7 @@ export class Mesh {
   clearRange = 8
   gain = .013
   private scale = 1
+  private bounds?: {x:number,y:number,w:number,h:number}
   // Screen-space size of one local unit in pixels.
   px = 1
   // Optical sections are distances from the current focal plane in micrometres.
@@ -38,12 +41,23 @@ export class Mesh {
     this.face=offset<0 ? -1 : 1
     return this.defocus(this.depth)
   }
-  reset(scale: number, zoom = 1) {
+  reset(scale: number, zoom = 1, view?:View) {
     this.gain = .013+.022*smooth(7,95,zoom)+.061*smooth(96,350,zoom)
     this.clearRange = 8-6.6*smooth(15,185,zoom)
     this.vertices = this.count = 0
     this.scale = scale
+    // Below 3.12× the curved cap displaces objects according to their depth.
+    // Beyond it, leave room for the widest out-of-focus filament in all passes.
+    this.bounds=view && zoom>=3.12 ? {
+      x:view.x,y:view.y+(view.axis-.5)*view.height/scale,
+      w:(view.width*.5+12)/scale,h:(view.height*.5+12)/scale
+    } : undefined
     this.transform(0, 0, 0, 1, 0)
+  }
+  inView(x:number,y:number,r:number) {
+    const b=this.bounds
+    return !b || (Math.abs(this.cx+(this.cos*x-this.sin*y)*this.unit-b.x)<=b.w+r*this.unit &&
+      Math.abs(this.cy+(this.sin*x+this.cos*y)*this.unit-b.y)<=b.h+r*this.unit)
   }
   transform(x: number, y: number, a: number, size: number, focalDistance: number, alpha = 1) {
     this.cx = x; this.cy = y
@@ -73,18 +87,12 @@ export class Mesh {
     this.cx=ox; this.cy=oy; this.cos=c; this.sin=s
     this.unit=u; this.alpha=a; this.px=u*this.scale
   }
-  private reserve(n: number, m: number) {
-    if ((this.vertices+n)*FLOATS > this.data.length) {
-      const grow = new Float32Array(this.data.length * 2)
-      grow.set(this.data)
-      this.data = grow
-      this.colors = new Uint32Array(grow.buffer)
-    }
-    if (this.count + m > this.indices.length) {
-      const grow = new Uint32Array(this.indices.length * 2)
-      grow.set(this.indices)
-      this.indices = grow
-    }
+  // A strip adds six indices for every two new vertices, at most.
+  private grow(n:number) {
+    while(this.capacity<this.vertices+n) this.capacity*=2
+    const data=new Float32Array(this.capacity*FLOATS),indices=new Uint32Array(this.capacity*3)
+    data.set(this.data); indices.set(this.indices)
+    this.data=data; this.colors=new Uint32Array(data.buffer); this.indices=indices
   }
   private vertex(x: number, y: number, u: number, v: number, dx: number, dy: number, mode: number, rgba: number, extent=0) {
     const k = this.vertices++ * FLOATS, d = this.data
@@ -107,15 +115,31 @@ export class Mesh {
     return (rgb >> 16) | (rgb & 0xff00) | ((rgb & 255) << 16) | (Math.round(clamp(alpha * this.alpha) * 255) << 24)
   }
   ellipse(x: number, y: number, rx: number, ry: number, angle: number, rgb: number, alpha: number, mode = BEAD, rise = mode===VACUOLE ? Math.min(12,rx,ry)*.75 : 0) {
-    if (rx <= 0 || ry <= 0 || alpha < .003) return
-    this.reserve(4,6)
-    const ca = Math.cos(angle), sa = Math.sin(angle)
-    const tx = ca * rx, ty = sa * rx, nx = -sa * ry, ny = ca * ry
-    const c = this.tint(rgb,alpha)
-    this.vertex(x-tx-nx,y-ty-ny,-1,-1,ca,sa,mode,c,rise)
-    this.vertex(x-tx+nx,y-ty+ny,-1, 1,ca,sa,mode,c,rise)
-    this.vertex(x+tx-nx,y+ty-ny, 1,-1,ca,sa,mode,c,rise)
-    this.vertex(x+tx+nx,y+ty+ny, 1, 1,ca,sa,mode,c,rise)
+    if (rx <= 0 || ry <= 0 || alpha < .003 || !this.inView(x,y,rx+ry)) return
+    // Specks smaller than one sensor sample otherwise sparkle as they cross it.
+    if(mode===BEAD) {
+      const radius=Math.max(rx,ry)*this.px
+      if(radius<.28) alpha*=smooth(.15,.28,radius)
+    }
+    if(alpha*this.alpha<.5/255) return
+    if(this.vertices+4>this.capacity) this.grow(4)
+    // All four corners share a tangent, optical section and pigment.
+    const ca=Math.cos(angle),sa=Math.sin(angle),tint=this.tint(rgb,alpha)
+    const tx=ca*rx,ty=sa*rx,nx=-sa*ry,ny=ca*ry
+    const dx=this.cos*ca-this.sin*sa,dy=this.sin*ca+this.cos*sa
+    const d=this.data, colors=this.colors
+    let k=this.vertices*FLOATS
+    for(let i=0;i<4;i++,k+=FLOATS) {
+      const u=i<2?-1:1,v=(i&1)?1:-1
+      const a=x+u*tx+v*nx,b=y+u*ty+v*ny
+      d[k]=this.cx+(this.cos*a-this.sin*b)*this.unit
+      d[k+1]=this.cy+(this.sin*a+this.cos*b)*this.unit
+      d[k+2]=this.textureX+a*this.textureUnit; d[k+3]=this.textureY+b*this.textureUnit
+      d[k+4]=u; d[k+5]=v; d[k+6]=dx; d[k+7]=dy
+      d[k+8]=mode; d[k+9]=this.depth; d[k+10]=rise*this.unit
+      colors[k+11]=tint
+    }
+    this.vertices+=4
     this.quad()
   }
   dot(x: number, y: number, r: number, rgb: number, alpha: number, mode = BEAD) {
@@ -144,9 +168,18 @@ export class Mesh {
   // Quadratic tapered filament. Used for cilia, flagella, setae and canaliculi.
   hair(x: number, y: number, bx: number, by: number, ex: number, ey: number,
     r: number, rgb: number, alpha: number, end = .13, n = 5, heights?:Knot) {
-    if (r * this.px * alpha < .018) return
+    if (r * this.px * alpha * this.alpha < .018) return
+    // A quadratic stays inside its control triangle. Test all of it so a
+    // moving tip can enter the frame before its root does.
+    if (this.bounds && !this.inView(bx,by,r*Math.max(1,end)+Math.max(
+      Math.abs(x-bx)+Math.abs(y-by),Math.abs(ex-bx)+Math.abs(ey-by)))) return
     if (this.px > 4) n = Math.min(n*3,Math.ceil(n*Math.sqrt(this.px/4)))
-    this.reserve(2*(n+1),n*6)
+    // Maximum projected deviation from a chord is |P0-2P1+P2| / (4 n²).
+    // Include the depth curve of a beating flagellum, even seen end on.
+    const bend=Math.max(Math.abs(x-2*bx+ex),Math.abs(y-2*by+ey),
+      heights?Math.abs(heights[0]-2*heights[1]+heights[2]):0)
+    n=Math.min(n,Math.max(this.px<.5?1:2,Math.ceil(Math.sqrt(bend*this.px/.36))))
+    if(this.vertices+2*(n+1)>this.capacity) this.grow(2*(n+1))
     const depth=this.depth
     for (let i=0; i<=n; i++) {
       const t = i/n, a = 1-t
@@ -159,9 +192,27 @@ export class Mesh {
   }
   // Catmull-Rom centreline interpolates both radius and position.
   loft(points: Knot[], rgb: number, alpha: number, mode = GLASS, detail = 4, axial = false) {
+    const last = points.length-1
     if (this.px > 4) detail = Math.min(detail*3,Math.ceil(detail*Math.sqrt(this.px/4)))
-    const last = points.length-1, n = last * detail
-    this.reserve((n+1)*2,n*6)
+    if (this.px < .65) {
+      let bend=0, radius=0
+      for(let i=1;i<last;i++) {
+        const a=points[i-1],b=points[i],c=points[i+1]
+        radius=Math.max(radius,b[2])
+        bend=Math.max(bend,Math.abs(a[0]-2*b[0]+c[0]),Math.abs(a[1]-2*b[1]+c[1]),Math.abs(a[2]-2*b[2]+c[2]))
+      }
+      if(radius*this.px<6) detail=Math.min(detail,Math.max(1,Math.ceil(Math.sqrt(bend*this.px*1.5))))
+    }
+    const n = last * detail
+    if(this.vertices+2*(n+1)>this.capacity) this.grow(2*(n+1))
+    if(detail===1) {
+      for(let i=0;i<=last;i++) {
+        const a=points[Math.max(0,i-1)],b=points[i],c=points[Math.min(last,i+1)]
+        this.pair(b[0],b[1],Math.max(.02,b[2]),c[0]-a[0],c[1]-a[1],c[2]-a[2],mode,rgb,alpha,axial)
+        if(i) this.quad()
+      }
+      return
+    }
     for (let i=0; i<=n; i++) {
       const k = Math.min(last-1, Math.floor(i/detail)), t = i/detail-k
       const a = points[Math.max(0,k-1)], b = points[k], c = points[k+1], d = points[Math.min(last,k+2)]

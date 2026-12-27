@@ -59,6 +59,63 @@ test('the same point stays under the cursor through a moving surface axis and an
   }
 })
 
+test('a two-finger zoom anchors the previous midpoint at the new midpoint in one draw',()=>{
+  for(const [width,height] of [[390,844],[844,390],[375,570]]) {
+    const camera=new Camera(),v=camera.view
+    camera.resize(width,height)
+    camera.travel('pond')
+    while(v.zoom<1.25) camera.update(STEP,1)
+    let from={x:width*.48,y:height*v.axis-9}
+    const sample=toWorld(v,from.x,from.y)
+    for(const zoom of [1.6,2.2,6.7,35,167,404,400,200,2.12,1.43]) {
+      const to={x:width*.52+7*Math.sin(zoom),y:height*v.axis+9*Math.cos(zoom)}
+      camera.pinch(from,to,zoom/v.zoom)
+      assert.equal(camera.flight,null)
+      assert.ok(abs(v.zoom-Math.min(400,zoom))<1e-9)
+      for(const dt of [0,STEP,.125]){
+        camera.update(dt,1,true)
+        const q=toScreen(v,sample.x,sample.y)
+        assert.ok(Math.hypot(q.x-to.x,q.y-to.y)<1e-7,JSON.stringify({width,zoom,q,to}))
+      }
+      from=to
+    }
+    camera.pinch(from,from,.01)
+    assert.equal(v.zoom,1)
+    assert.equal(Math.hypot(v.x,v.y),0)
+  }
+})
+
+test('a close-up pinch is independent of sample rate and resumes the same tracking path',()=>{
+  const w=createWorld(26)
+  for(const a of w.animals.slice(0,5)) {
+    let reference
+    for(const n of [1,3,15,32]) {
+      const c=new Camera(),v=c.view
+      c.resize(390,844)
+      c.travel(a,true,true)
+      c.update(1,.6)
+      const initial={...v},path=c.path
+      const midpoint=t=>({x:159+48*t,y:319+96*t})
+      const at=toWorld(v,159,319)
+      for(let i=1;i<=n;i++) {
+        const t=i/n,prev=(i-1)/n
+        c.pinch(midpoint(prev),midpoint(t),(1+1.5*t)/(1+1.5*prev))
+        c.update(STEP,.6,true)
+      }
+      const p=toScreen(v,at.x,at.y)
+      assert.ok(Math.hypot(p.x-207,p.y-415)<1e-7)
+      assert.ok(c.inspecting)
+      reference??=c.inspection
+      for(const k of ['x','y','zoom']) assert.ok(abs(reference[k]-c.inspection[k])<1e-8)
+      c.resumeCloseup(true)
+      c.update(STEP,.6,true)
+      assert.equal(c.path,path)
+      assert.equal(c.follow,a)
+      for(const k of Object.keys(v)) assert.ok(abs(v[k]-initial[k])<1e-8)
+    }
+  }
+})
+
 test('the pond approach and return trace one continuous scale path in both directions',()=>{
   for(const [width,height] of [[390,844],[667,375],[1280,720]]) {
     const c=new Camera(),v=c.view

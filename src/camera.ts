@@ -322,18 +322,41 @@ export class Camera {
       this.offset.y=(y*Math.cos(p.a)-x*Math.sin(p.a))/a.size
     }
   }
-  zoomTo(next:number, x?:number,y?:number) {
-    const v=this.view
-    next=clamp(next,1,MAX_ZOOM)
+  private manualZoom(next:number) {
     if(!this.path && (this.flight || (next<3.45 && this.follow))) this.detach()
     this.inspect()
     this.autoFit=false
+  }
+  // A pinch moves and scales one optical section in the same frame. Start
+  // from the visible lens, even in the middle of a dive or a wheel zoom.
+  pinch(from:XY,to:XY,factor:number) {
+    const v=this.view, next=clamp(v.zoom*factor,1,MAX_ZOOM)
+    this.manualZoom(next)
+    this.anchored=false
+    this.target={x:v.x,y:v.y,zoom:next}
+    const at=toWorld(v,from.x,from.y)
+    const outside=v.zoom<1.74 && Math.hypot(at.x,at.y)>RADIUS*.89
+    v.zoom=next
+    this.updateOptics()
+    const under=toWorld(v,to.x,to.y)
+    if(outside) this.shift((from.x-to.x)/v.scale,(to.y-from.y)/v.scale)
+    else this.shift(at.x-under.x,at.y-under.y)
+    v.x=this.target.x; v.y=this.target.y
+  }
+  zoomTo(next:number, x?:number,y?:number,instant=false) {
+    const v=this.view
+    next=clamp(next,1,MAX_ZOOM)
+    this.manualZoom(next)
     const before=this.target.zoom
     this.target.zoom=next
     const k=(1/before-1/next)/scaleAtOne(v.width,v.height)
     this.anchored=y!==undefined
     this.shift(x===undefined ? 0 : (x-v.width*.5)*k, y===undefined ? 0 :
       (v.height*this.fieldAxis-y)*k+this.axisOffset(before)-this.axisOffset(next))
+    if(instant) {
+      Object.assign(v,this.target)
+      this.updateOptics()
+    }
   }
   pan(px:number,py:number,keepTracking=false) {
     if(!this.path && (this.flight || (this.follow && !keepTracking))) this.detach()

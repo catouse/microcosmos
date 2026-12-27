@@ -73,9 +73,12 @@ function strand(g: Mesh, t: number, n: number, seed: number,feet?:ReturnType<typ
     g.loft(sheath,0xacde72,.57*fine,SHELL,3)
   }
   for(let i=0;i<n;i++){
-    const x=-40*i, y=f(x), r=r0+.55*sin(seed+i*2.44)
-    const x2=x-40,y2=f(x2),ym=f(x-20)
-    const knots:Knot[]=[[x,y,r*.9],[x-4,f(x-4),r*.99],[x-10,f(x-10),r],
+    const x=-40*i, ym=f(x-20)
+    if(!g.inView(x-20,ym,52)) continue
+    const y=f(x), r=r0+.55*sin(seed+i*2.44)
+    const x2=x-40,y2=f(x2)
+    const knots:Knot[]=g.px*r<2.1?[[x,y,r*.9],[x-20,ym,r],[x2,y2,r*.9]]:
+      [[x,y,r*.9],[x-4,f(x-4),r*.99],[x-10,f(x-10),r],
       [x-20,ym,r*.98],[x2+10,f(x2+10),r],[x2+4,f(x2+4),r*.99],[x2,y2,r*.9]]
     g.loft(knots,0x87c55c,.91,SHELL,2)
     g.ellipse(x-20,ym,20,r*.62,Math.atan2(y-y2,40),0x6c9a2f,.52,CHLOROPLAST)
@@ -241,7 +244,7 @@ export class Field {
   }
 
   render(g: Mesh, w: World, v: View, t: number, alpha: number, tracking: number) {
-    g.reset(v.scale,v.zoom)
+    g.reset(v.scale,v.zoom,v)
     if(v.zoom===1) return
     const focus=focalPlane(v)
     const wide = v.width*.5/v.scale, tall = v.height*Math.max(v.axis,1-v.axis)/v.scale
@@ -262,7 +265,7 @@ export class Field {
         c*=smooth(-152,-117,u)*(1-smooth(83,116,u))*smooth(-193,-148,q)*(1-smooth(-46,-15,q))
       }
       const streak=d.kind===0 && (d.vx!==0 || d.vy!==0)
-      g.transform(x,y,tracer || streak?Math.atan2(d.vy,d.vx):d.phase+t*.072+b*.2,1,d.z-focus,c)
+      g.transform(x,y,tracer || streak?Math.atan2(d.vy,d.vx):d.kind===0?0:d.phase+t*.072+b*.2,1,d.z-focus,c)
       if (d.kind===1) diatom(g,d.r,d.phase)
       else if(d.kind===2) {
         g.dot(0,0,d.r,d.tone,.20,DUST)

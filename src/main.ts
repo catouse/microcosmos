@@ -68,19 +68,23 @@ function notify(text:string) {
   noticeTimer=window.setTimeout(()=>notice.hidden=true,1800)
 }
 
+function drawingSize() {
+  const ratio=Math.min(window.devicePixelRatio || 1,2.25,Math.sqrt(2640000/v.width/v.height))*frameQuality
+  const width=Math.round(v.width*ratio),height=Math.round(v.height*ratio)
+  if(canvas.width!==width) canvas.width=width
+  if(canvas.height!==height) canvas.height=height
+  previewState=undefined
+  dirty=true
+}
 function sizes() {
   if(exporting) return
-  previewState=undefined
   camera.resize(canvas.clientWidth,canvas.clientHeight)
   playback?.reframe()
-  const ratio=Math.min(window.devicePixelRatio || 1,2.25,Math.sqrt(2640000/v.width/v.height))*frameQuality
-  canvas.width=Math.round(v.width*ratio)
-  canvas.height=Math.round(v.height*ratio)
+  drawingSize()
   const radius = RADIUS*v.scale/v.zoom
   const compact=v.height<=620 && v.width>520
   const bottom = Math.min(v.height*v.axis + .976*radius+clamp(v.height*.049,16,66),v.height-$('#subjects').offsetHeight-parseFloat(getComputedStyle($('#subjects')).bottom)-(compact?48:66))
   $('#app').style.setProperty('--dive',bottom+'px')
-  dirty=true
 }
 
 function portraits() {
@@ -519,8 +523,9 @@ function showPanel(mode:'light'|'focus') {
   adjust()
 }
 
-function hit(x:number,y:number):Animal|undefined {
+function hit(x:number,y:number,touch=false):Animal|undefined {
   const at=toWorld(v,x,y)
+  const minRadius=touch?19/v.scale:0
   let score=Infinity, winner
   for(const a of world.animals) {
     const p=pose(a,alpha),dx=at.x-p.x,dy=at.y-p.y
@@ -528,18 +533,18 @@ function hit(x:number,y:number):Animal|undefined {
     const length=lengths[a.species]*a.size
     const rw=length*(a.species==='volvox'?.5:.54)*(1-.44*p.contraction)+51*a.division*a.size+6/v.scale
     const rh=length*({volvox:.5,paramecium:.19,daphnia:.31,tardigrade:.27,rotifer:.185}[a.species])+7/v.scale
-    const d=(u/rw)**2+(q/rh)**2
+    const d=(u/Math.max(minRadius,rw))**2+(q/Math.max(minRadius,rh))**2
     const value=d+Math.abs(p.z-focalPlane(v))*.009
     if(d<1 && value<score) {score=value;winner=a}
   }
   return winner
 }
-function clickField(x:number,y:number) {
+function clickField(x:number,y:number,touch:boolean) {
   const at=toWorld(v,x,y)
   if(v.zoom<2.16) {
     if(Math.hypot(at.x,at.y)<RADIUS*1.12) travel('pond')
   } else {
-    const a=hit(x,y)
+    const a=hit(x,y,touch)
     if(a) travel(a)
     else if(camera.follow) leave()
   }
@@ -554,8 +559,33 @@ function zoomBy(factor:number, x?:number,y?:number) {
 }
 
 const pointers=new Map<number,{x:number,y:number,time:number}>()
-let dragged=false,multitouch=false,pinch=0,downX=0,downY=0
+let dragged=false,multitouch=false,down={x:0,y:0,time:0}
 let hoverX=0, hoverY=0, hovered:Animal|undefined
+function fingerPair() {
+  if(pointers.size<2) return
+  const [a,b]=pointers.values()
+  return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,span:Math.hypot(a.x-b.x,a.y-b.y)}
+}
+let pair:ReturnType<typeof fingerPair>,pinchPending=false
+// The browser reports one move per finger. Sample the pair together to
+// avoid a transient zoom (and a clipped scale at 400×) on a parallel drag.
+function flushPinch() {
+  if(!pinchPending) return
+  pinchPending=false
+  const next=fingerPair()
+  if(pair && next && pair.span>5 && next.span>5 &&
+    (pair.x!==next.x || pair.y!==next.y || pair.span!==next.span)) {
+    camera.pinch(pair,next,next.span/pair.span)
+    dirty=true
+  }
+  pair=next
+}
+function cancelPointers() {
+  pointers.clear()
+  pair=undefined
+  pinchPending=false
+  stroke.clear()
+}
 function pointerInput() {
   let dismissingAnnotations=false
   canvas.onwheel=(e)=>{
@@ -574,18 +604,19 @@ function pointerInput() {
     }
     tooltip.hidden=true
     canvas.setPointerCapture(e.pointerId)
-    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,time:e.timeStamp})
+    flushPinch()
+    const point={x:e.clientX,y:e.clientY,time:e.timeStamp}
+    pointers.set(e.pointerId,point)
     if(pointers.size===1) {
-      downX=e.clientX; downY=e.clientY
+      down=point
       dismissingAnnotations=!annotations.hidden
       dragged=false
       multitouch=false
     } else {
-      stroke.end()
+      stroke.clear()
       dragged=true
       multitouch=true
-      const [a,b]=[...pointers.values()]
-      pinch=Math.hypot(a.x-b.x,a.y-b.y)
+      pair=fingerPair()
     }
   }
   canvas.onpointermove=e=>{
@@ -605,25 +636,24 @@ function pointerInput() {
       }
       return
     }
-    const dx=x-p.x,dy=y-p.y,next={x,y,time:e.timeStamp}
+    const next={x,y,time:e.timeStamp}
+    pointers.set(e.pointerId,next)
     if(pointers.size>1) {
-      pointers.set(e.pointerId,next)
-      const [a,b]=[...pointers.values()],d=Math.hypot(a.x-b.x,a.y-b.y)
-      if(d>5 && pinch>5) {
-        zoomBy(d/pinch,(a.x+b.x)/2,(a.y+b.y)/2)
-        camera.pan(dx*.5,dy*.5,true)
-      }
-      pinch=d
+      pinchPending=true
       return
     }
-    if(multitouch) return
-    if(!dragged && Math.hypot(downX-x,downY-y)<dragThreshold) return
-    if(panMode || e.shiftKey || e.buttons===2 || paused) {
+    const start=dragged?p:down
+    const dx=x-start.x,dy=y-start.y
+    if(!dragged && Math.hypot(dx,dy)<(e.pointerType==='touch'?8:dragThreshold)) return
+    if(multitouch && !dx && !dy) return
+    // After lifting one finger the other still controls the lens. Stirring
+    // only starts on a fresh single-finger gesture.
+    if(multitouch || panMode || e.shiftKey || e.buttons===2 || paused) {
       stroke.end()
-      camera.pan(dx,dy,!!live)
+      camera.pan(dx,dy,multitouch || !!live)
       canvas.style.cursor='grabbing'
     } else {
-      let from=p
+      let from=start
       if(dragged) for(const sample of e.getCoalescedEvents?.()??[]) {
         if(sample.timeStamp<=from.time || sample.timeStamp>=next.time) continue
         const at={x:sample.clientX,y:sample.clientY,time:sample.timeStamp}
@@ -633,17 +663,23 @@ function pointerInput() {
       stroke.move(from,next)
     }
     dragged=true
-    pointers.set(e.pointerId,next)
     dirty=true
   }
   canvas.onpointerleave=()=>{tooltip.hidden=true}
-  canvas.onpointerup=e=>{
-    if(!pointers.delete(e.pointerId)) return
-    stroke.end()
-    if(e.button===0 && !dragged && !dismissingAnnotations && !pointers.size) clickField(e.clientX,e.clientY)
+  function release(e:PointerEvent) {
+    if(!pointers.has(e.pointerId)) return
+    flushPinch()
+    pointers.delete(e.pointerId)
+    pair=fingerPair()
+    if(e.type==='pointerup') {
+      stroke.end()
+      if(e.button===0 && !dragged && !dismissingAnnotations && !pointers.size)
+        clickField(e.clientX,e.clientY,e.pointerType==='touch')
+    } else stroke.clear()
     canvas.style.cursor=paused||panMode?'grab':'default'
   }
-  canvas.onpointercancel=e=>{pointers.delete(e.pointerId);stroke.end();dragged=true}
+  canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=release
+  window.addEventListener('blur',cancelPointers)
 }
 
 function controls() {
@@ -698,7 +734,13 @@ function controls() {
   }
   button('plus').onclick=()=>zoomBy(1.6)
   button('minus').onclick=()=>zoomBy(1/1.6)
-  zoom.oninput=()=>{camera.zoomTo(MAX_ZOOM**(zoom.valueAsNumber/1000));dirty=true}
+  let touchZoom=false
+  zoom.onpointerdown=e=>{touchZoom=e.pointerType==='touch'}
+  zoom.onpointerup=zoom.onpointercancel=()=>{touchZoom=false}
+  zoom.oninput=()=>{
+    camera.zoomTo(MAX_ZOOM**(zoom.valueAsNumber/1000),undefined,undefined,touchZoom)
+    dirty=true
+  }
   button('leave').onclick=leave
   const fullscreen=button('fullscreen')
   fullscreen.hidden=!document.fullscreenEnabled
@@ -767,7 +809,7 @@ function controls() {
     const shared=/^#(clip|preset)=/
     if(shared.test(location.hash) || shared.test(new URL(e.oldURL).hash)) location.reload()
   })
-  document.addEventListener('visibilitychange',()=>{stroke.clear();last=frames=0;dirty=true})
+  document.addEventListener('visibilitychange',()=>{cancelPointers();last=frames=0;dirty=true})
   pointerInput()
 }
 
@@ -778,19 +820,40 @@ function draw(w:World,f:Field,lens:Camera,phase:number) {
 }
 
 let frames=0, windowStart=0
+// Resize only before painting. Changing the backing store after a draw
+// clears that frame and shouldn't trigger a replay of the camera path.
+function adaptResolution(now:number,freeze:boolean) {
+  let next=frameQuality
+  if(freeze) {
+    frames=0
+    if(paused) next=1
+  } else {
+    if(!frames) windowStart=now
+    if(++frames<36) return
+    const mean=(now-windowStart)/(frames-1)
+    if(mean>27) next=Math.max(.71,frameQuality-.12)
+    else if(frames<110) return
+    else if(mean<18) next=Math.min(1,frameQuality+.08)
+    frames=0
+  }
+  if(next!==frameQuality) {
+    frameQuality=next
+    drawingSize()
+  }
+}
 function frame(now:number) {
   if(exporting) {
     requestAnimationFrame(frame)
     return
   }
+  const start=performance.now()
   if(live && !camera.follow) restore()
+  flushPinch()
   const dt=last ? clamp((now-last)/1000,0,.16) : 0
   last=now
   const freeze=paused || editor.dragging || help.open || linkDialog.open
-  if(freeze) {
-    frames=0
-    stroke.clear()
-  }
+  adaptResolution(now,freeze)
+  if(freeze) stroke.clear()
   else {
     const speed=playback?.speed??1
     alpha+=dt*speed/STEP
@@ -823,19 +886,14 @@ function frame(now:number) {
       canvas.style.cursor=paused||panMode?'grab':'default'
     }
     dirty=false
-    if(!freeze) {
-      if(!frames) windowStart=now
-      if(++frames>=110) {
-        const mean=(now-windowStart)/(frames-1)
-        const nq=mean>27?Math.max(.71,frameQuality-.12):mean<18?Math.min(1,frameQuality+.08):frameQuality
-        if(nq!==frameQuality){frameQuality=nq;sizes()}
-        frames=0
-      }
-    }
   } else if(notesDirty) previewAnnotations()
   if(playback) {
     const count=playback.moments.length
-    if(!pointers.size && !help.open) playback.prepare()
+    if(!pointers.size && !help.open) {
+      // Leave room for compositing, especially while the lens is moving.
+      const spare=12-(performance.now()-start)
+      if(spare>0) playback.prepare(Math.min(4,spare))
+    }
     if(redraw || count!==playback.moments.length) timeline.draw(alpha)
   }
   requestAnimationFrame(frame)

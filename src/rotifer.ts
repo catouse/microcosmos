@@ -4,12 +4,22 @@ import {alga, algaAngle, pearl, gold, amber, ice, granules} from './plankton.ts'
 
 const {sin,cos} = Math
 
+// The two rows share the same roots from one stroke to the next. Keep the
+// angular spacing and beat delay even when a distant row is sampled sparsely.
+const roots=[-1,1].map(side=>Array.from({length:110},(_,i)=>{
+  const theta=TAU*(i+.22*sin(i*4.1+side))/110,h=cos(theta),v=sin(theta)
+  const inner=smooth(.49,1,-v*side)
+  return {theta,h,v,inner,delay:-side*theta*7+.19*sin(theta*3+side*1.1),
+    length:10.25+sin(theta*5)*1.14+.58*sin(5.6*i)-2.7*inner,radius:.38+.056*sin(i*2.43)}
+}))
+
 function corona(g: Mesh, side: number, p: Pose, k: number, food:ReturnType<typeof foodPosition>|null) {
   const pressure=food?.press??0
   const ext = 1 - p.contraction*.96, phase = p.phase
   const x = 110*k - (1-ext)*8, y = side*(12+15*ext+pressure*3.4)
   const rx = 10.8*ext, ry = 13+7.8*ext
   const density=smooth(.27,.93,g.px)
+  const ring=roots[side>0?1:0]
   // The two metachronal waves travel in opposite directions on fixed roots.
   // The far row passes behind the translucent disc.
   for (let pass=0;pass<2;pass++) {
@@ -29,17 +39,16 @@ function corona(g: Mesh, side: number, p: Pose, k: number, food:ReturnType<typeo
         g.ellipse(x+rx*.25,y+2.42*side,rx*.31,ry*.59,.09*side,0xb4ebd5,.67,VACUOLE)
       }
     }
-    for(let i=0;i<110;i+=density?1:2) {
-      const theta=TAU*(i+.22*sin(i*4.1+side))/110, h=cos(theta), v=sin(theta)
+    for(let i=0;i<ring.length;i+=density?1:2) {
+      const {theta,h,v,inner,delay,length,radius}=ring[i]
       if ((h>0)!==!!pass) continue
-      const wave=phase-side*theta*7+.19*sin(theta*3+side*1.1)
+      const wave=phase+delay
       const beat=sin(wave+.31*sin(wave)), fold=.5-.5*cos(wave)
       const tx = x + rx * h - v*side*2.1, ty = y+ry*v
-      const inner = smooth(.49,1,-v*side)
       const weight = (1-.54*inner)*(i%2?density:1)*ext
       // A relatively straight effective stroke, followed by a bent recovery
       // with tip lag. Keep both half-shafts the same length in projection.
-      const half=(10.25+sin(theta*5)*1.14+.58*sin(5.6*i)-2.7*inner)*ext*(.84+.16*h)
+      const half=length*ext*(.84+.16*h)
       const tangent=side*(.29+.71*h)
       const rest=.48*v-.16*side+inner*side*(.21+.37*pressure)
       let root=rest+tangent*(.49*beat+.74*fold)
@@ -59,7 +68,7 @@ function corona(g: Mesh, side: number, p: Pose, k: number, food:ReturnType<typeo
       }
       const bx=tx+half*cos(root),by=ty+half*sin(root)
       const ex=bx+half*cos(tip),ey=by+half*sin(tip)
-      g.hair(tx,ty,bx,by,ex,ey,.38+.056*sin(i*2.43),pass?0xe5fff1:0xb3f4f6,
+      g.hair(tx,ty,bx,by,ex,ey,radius,pass?0xe5fff1:0xb3f4f6,
         (pass?.88:.56)*weight*(1-.25*fold),.13,7)
       if (g.px>1) {
         g.ellipse(tx,ty,.74,.54,theta,0xf6ffdd,.69*weight)

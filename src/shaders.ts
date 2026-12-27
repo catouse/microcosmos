@@ -191,6 +191,27 @@ void main(){
   gl_Position = vec4(vUv*2.-1.,0.,1.);
 }`
 
+const aperture = `
+vec4 aperture(sampler2D tex, vec2 u, float amt) {
+  vec2 b = amt / vec2(textureSize(tex,0));
+  vec2 x=b*vec2(.966,.259), y=b*vec2(.259,.966), z=b*vec2(-.707,.707);
+  return texture(tex,u)*.22 + .13*(texture(tex,u+x)+texture(tex,u-x)+texture(tex,u+y)+
+    texture(tex,u-y)+texture(tex,u+z)+texture(tex,u-z));
+}`
+
+export const blurFragment = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D back, front;
+uniform float amount;
+layout(location=0) out vec4 blurredBack;
+layout(location=1) out vec4 blurredFront;
+${aperture}
+void main(){
+  blurredBack=aperture(back,vUv,amount);
+  blurredFront=aperture(front,vUv,amount);
+}`
+
 export const opticsFragment = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -201,12 +222,7 @@ uniform float axis, magnify, zoom, time, focus, light, radius;
 uniform sampler2D motion;
 uniform bool flowing;
 float sq(float x){return x*x;}
-vec4 aperture(sampler2D tex, vec2 u, float amt) {
-  vec2 b = amt / vec2(textureSize(tex,0));
-  vec2 x=b*vec2(.966,.259), y=b*vec2(.259,.966), z=b*vec2(-.707,.707);
-  return texture(tex,u)*.22 + .13*(texture(tex,u+x)+texture(tex,u-x)+texture(tex,u+y)+
-    texture(tex,u-y)+texture(tex,u+z)+texture(tex,u-z));
-}
+${aperture}
 float noise(vec2 p) {return texture(grain,p/512.).r;}
 void main() {
   vec2 screenPoint = vUv - vec2(.5,1.-axis);
@@ -263,49 +279,48 @@ void main() {
     base *= 1.+.13*crest*glass;
     base += .077*max(crest,0.)*glass;
   }
-  vec3 cells = vec3(0.);
-  if(zoom>1.) {
+  if(inside>.0) {
+    // Dark-field condenser lighting. Three depth scales remain registered to the slide.
+    vec2 st = world + vec2(672.,346.) - flow*42.;
+    float co = noise(st*.0021+time*.013);
+    float mid = noise(st*.0056+vec2(19.,time*.028));
+    float blots = noise(st*.013+vec2(0.,12.));
+    float vol = co*.52 + mid*.33 + blots*.15;
+    float rays = noise(vec2(st.x*.016+st.y*.009,st.y*.0008)+19.);
+    float pool = .76-.64*dot(screenPoint,screenPoint)+screenPoint.y*.24-screenPoint.x*.13;
+    vec3 water = mix(vec3(.003,.025,.042),vec3(.022,.205,.232),vol*pool);
+    water += vec3(.007,.037,.034)*rays*pool;
+    water += vec3(.022,.046,.013)*mid*mid*pool;
+    // In a lateral scan the meniscus is the physical boundary of the slide.
+    float rimDistance = (1.-rim)*radius;
+    float meniscus = exp(-sq((rimDistance-26.)/23.))*.51 + exp(-sq(rimDistance/115.))*.23;
+    water += meniscus * vec3(.16,.62,.52) * (.46+.54*mid);
+    water *= .36 + .64*smoothstep(-115.,8.,rimDistance);
+    base = mix(base,water,inside);
+  }
+  vec3 cells = base;
+  // Outside the drop no tissue can contribute, even while the leaf fades.
+  if(zoom>1. && fade>0.) {
     vec2 uv = vUv - flow * min(3.2*magnify,.0028*min(screen.x,screen.y)) / screen;
     float z = smoothstep(1.,2.98+.82*grazing,zoom);
     vec4 film = texture(refraction,uv);
     // Decode the signed, premultiplied normal. Rays from deeper tissue
     // travel farther in the transparent medium than near-focus rays.
     vec2 slope = 2.*film.rg-film.a;
-    float high = smoothstep(36.,215.,zoom);
     float path = min(.78*magnify,min(screen.x,screen.y)*.016) * (.56+film.b);
     vec2 ray = path*slope/screen;
     vec2 focalUV = uv - .18*ray;
     vec4 f = texture(sharp,focalUV);
-    float small = 1.02+.27*high, large = 1.14+.37*high;
-    vec4 b = aperture(farLayer,uv-ray,large);
-    vec4 m = aperture(soft,uv-.62*ray,small);
-    vec4 front = aperture(nearSoft,uv,small);
-    vec4 veil = aperture(nearFar,uv,large);
+    vec4 b = texture(farLayer,uv-ray);
+    vec4 m = texture(soft,uv-.62*ray);
+    vec4 front = texture(nearSoft,uv);
+    vec4 veil = texture(nearFar,uv);
     vec3 scatter = vec3(0.);
     if(inside>.0){
       vec2 dispersion = vec2(.32,-.20)*inside/screen + .051*ray;
       f.r = mix(f.r,texture(sharp,focalUV-dispersion).r,.58);
       f.b = mix(f.b,texture(sharp,focalUV+dispersion).b,.58);
       scatter = max(vec3(0.),aperture(sharp,focalUV,3.77).rgb-f.rgb)*.125;
-    }
-    if(inside>.0) {
-      // Dark-field condenser lighting. Three depth scales remain registered to the slide.
-      vec2 st = world + vec2(672.,346.) - flow*42.;
-      float co = noise(st*.0021+time*.013);
-      float mid = noise(st*.0056+vec2(19.,time*.028));
-      float blots = noise(st*.013+vec2(0.,12.));
-      float vol = co*.52 + mid*.33 + blots*.15;
-      float rays = noise(vec2(st.x*.016+st.y*.009,st.y*.0008)+19.);
-      float pool = .76-.64*dot(screenPoint,screenPoint)+screenPoint.y*.24-screenPoint.x*.13;
-      vec3 water = mix(vec3(.003,.025,.042),vec3(.022,.205,.232),vol*pool);
-      water += vec3(.007,.037,.034)*rays*pool;
-      water += vec3(.022,.046,.013)*mid*mid*pool;
-      // In a lateral scan the meniscus is the physical boundary of the slide.
-      float rimDistance = (1.-rim)*radius;
-      float meniscus = exp(-sq((rimDistance-26.)/23.))*.51 + exp(-sq(rimDistance/115.))*.23;
-      water += meniscus * vec3(.16,.62,.52) * (.46+.54*mid);
-      water *= .36 + .64*smoothstep(-115.,8.,rimDistance);
-      base = mix(base,water,inside);
     }
     vec4 field = m+b*(1.-m.a);
     field = f+field*(1.-f.a);
@@ -324,9 +339,11 @@ void main() {
     float transmission = fade*(1.-.91*glare*(1.-inside));
     cells = mix(base,through,transmission*z);
     cells += (.32*f.rgb+.24*front.rgb)*transmission*smoothstep(1.,1.84,zoom)*(1.-smoothstep(1.84,2.7,zoom));
+  }
+  if(flowing && zoom>1.) {
     cells *= 1.+crest*.12*inside;
     cells += max(crest,0.) * vec3(.014,.039,.042) * inside;
-  } else cells=base;
+  }
   vec2 q = (vUv-.5)*2.;
   float vignette = 1.-.31*smoothstep(.33,1.61,dot(q,q));
   float grainy = texture(grain,gl_FragCoord.xy/512.).a-.5;
