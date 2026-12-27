@@ -101,7 +101,7 @@ export class Playback {
     const {world,camera}=this.live
     return {...this.loop,rail:this.end,speed:this.speed,automatic:this.autoSlow,
       seed:world.seed,id:this.id,species:camera.follow!.species,tick:this.origin,alpha:this.startAlpha,
-      light:Math.round(camera.view.light*100),focus:camera.focusOffset,recording:this.recording}
+      light:Math.round(camera.view.light*100),focus:camera.focusOffset,lens:camera.inspection,recording:this.recording}
   }
   finish() {
     // Leaving from a rewound frame abandons the old future.
@@ -188,6 +188,7 @@ export class Playback {
     const {start,end}=this.loop
     const at=this.anchor(start)
     const scene=this.copy(at?this.recent.get(at)!:this.first)
+    const lens=this.live.camera.inspection
     // The rail may still be warming up. Collect new cues on the private
     // simulation, including those between two output frames.
     const cues=captions?this.moments.slice():undefined
@@ -200,7 +201,8 @@ export class Playback {
         if(cue) cues?.push(cue)
       }
       const alpha=offset%1
-      scene.camera.update(0,alpha)
+      if(lens && !i) scene.camera.applyInspection(lens,alpha)
+      else scene.camera.update(0,alpha)
       const caption=cues && this.captionAt(start+elapsed,cues)
       yield {...scene,alpha,caption}
     }
@@ -304,7 +306,10 @@ export class Playback {
       if(offset<0 || offset>=length) {
         const wrapped=(offset%length+length)%length
         const phase=snap(this.startAlpha+wrapped)
+        // Automatic wraps rewind the subject, not an in-flight camera move.
+        const flight=this.live.camera.flight
         this.seek(loop.start+Math.floor(phase))
+        this.live.camera.flight=flight
         return phase%1
       }
     }

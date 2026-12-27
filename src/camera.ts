@@ -189,13 +189,15 @@ export class Camera {
   view: View = {x:0,y:0,zoom:1,scale:1,width:1,height:1,axis:.45,focus:0,light:1}
   follow: Animal | null = null
   path: ReturnType<typeof track> | null = null
-  get closeup() { return !!this.path }
+  get closeup() { return !!this.path && this.autoFit }
+  get inspecting() { return !!this.path && !this.autoFit }
+  get inspection() { return this.inspecting ? {...this.offset,zoom:this.target.zoom} : undefined }
   offset: XY = {x:0,y:0}
   focusOffset = 0
   focusGoal = 0
   target = {x:0,y:0,zoom:1}
   flight: {from:XY & {zoom:number,focus:number},time:number,duration:number,pullback:number,same:boolean} | null = null
-  private autoFit = false
+  private autoFit = true
   private lastAlpha = 1
   private surfaceAxis = .459
   private fieldAxis = .459
@@ -254,14 +256,32 @@ export class Camera {
     this.focusOffset=this.view.focus
     this.target={x:this.view.x,y:this.view.y,zoom:this.view.zoom}
   }
-  // Manual zoom takes over from the current visual centre, including any lag.
-  private stopCloseup() {
+  // Keep tracking on the simulation clock while the observer moves the lens.
+  // The manual offset is local to this view, never part of a rewind point.
+  private inspect() {
     if(!this.closeup || !this.follow) return
-    this.path=null
+    this.flight=null
     this.autoFit=false
-    const at=aim(this.follow,this.lastAlpha,this.offset)
-    this.target={x:at.x,y:at.y,zoom:this.view.zoom}
-    this.shift(this.view.x-at.x,this.view.y-at.y)
+    const {x,y,zoom}=this.view
+    this.target={x,y,zoom}
+  }
+  // A shared or exported frame needs the settled crop on its first draw.
+  // Offsets are relative to the specimen, not to the sender's screen.
+  applyInspection({x,y,zoom}:XY & {zoom:number},alpha:number) {
+    this.autoFit=false
+    this.flight=null
+    this.offset={x,y}
+    const v=this.view
+    this.target={x:v.x,y:v.y,zoom}
+    v.zoom=zoom
+    this.update(0,alpha)
+  }
+  resumeCloseup(instant=false) {
+    if(!this.inspecting) return
+    this.autoFit=true
+    this.offset={x:0,y:0}
+    this.target=this.framing(this.lastAlpha)
+    this.flyFrom(this.view,instant,true)
   }
   private bound() {
     const t=this.target
@@ -273,20 +293,24 @@ export class Camera {
   // eye can remain in frame even when the field is smaller than its carapace.
   private shift(dx:number,dy:number) {
     this.target.x+=dx; this.target.y+=dy
+    this.bound()
     const a=this.follow
     if(a) {
       const p=pose(a,this.lastAlpha)
+      // Store the reachable point. A drag against the rim must not build
+      // up an invisible offset that reappears on zoom or in a shared clip.
+      const origin=aim(a,this.lastAlpha,{x:0,y:0})
+      const x=this.target.x-origin.x, y=this.target.y-origin.y
       const stretch=a.species==='rotifer' ? 1-.49*p.contraction : 1
-      this.offset.x+=(dx*Math.cos(p.a)+dy*Math.sin(p.a))/(a.size*stretch)
-      this.offset.y+=(dy*Math.cos(p.a)-dx*Math.sin(p.a))/a.size
+      this.offset.x=(x*Math.cos(p.a)+y*Math.sin(p.a))/(a.size*stretch)
+      this.offset.y=(y*Math.cos(p.a)-x*Math.sin(p.a))/a.size
     }
-    this.bound()
   }
   zoomTo(next:number, x?:number,y?:number) {
     const v=this.view
     next=clamp(next,1,MAX_ZOOM)
-    if (this.flight || (next<3.45 && this.follow)) this.detach()
-    this.stopCloseup()
+    if(!this.path && (this.flight || (next<3.45 && this.follow))) this.detach()
+    this.inspect()
     this.autoFit=false
     const before=this.target.zoom
     this.target.zoom=next
@@ -294,8 +318,8 @@ export class Camera {
     this.shift(x===undefined ? 0 : (x-v.width*.5)*k, y===undefined ? 0 : (v.height*v.axis-y)*k)
   }
   pan(px:number,py:number,keepTracking=false) {
-    if(this.flight || (this.follow && !keepTracking)) this.detach()
-    this.stopCloseup()
+    if(!this.path && (this.flight || (this.follow && !keepTracking))) this.detach()
+    this.inspect()
     const x=this.target.x, y=this.target.y
     this.shift(-px/this.view.scale,py/this.view.scale)
     this.view.x+=this.target.x-x
@@ -344,12 +368,13 @@ export class Camera {
     if(a) {
       if (this.autoFit && a.species==='paramecium') t.zoom=framing(a,v.width,v.height)
       const x=t.x, y=t.y
-      if(this.closeup) this.trackStep()
-      const close=this.closeup ? this.framing(alpha) : null
+      if(this.path) this.trackStep()
+      const shot=this.path ? this.framing(alpha) : null
+      const close=this.autoFit && shot
       const p=close || aim(a,alpha,this.offset)
       if(close) t.zoom=close.zoom
       t.x=p.x; t.y=p.y
-      focus+=p.z
+      focus+=shot?.z ?? p.z
       this.bound()
       if(!this.flight && !close) { v.x+=t.x-x; v.y+=t.y-y }
     }
@@ -373,15 +398,16 @@ export class Camera {
       const k=1-Math.exp(-dt*16)
       const lerp=(x:number,y:number) => Math.abs(x-y)<.00012 ? y : mix(x,y,k)
       // Interpolate travel in inverse magnification to hold the cursor fixed.
-      const before=v.zoom
-      v.zoom=Math.exp(lerp(Math.log(before),Math.log(t.zoom)))
+      const before=v.zoom, delta=Math.log(t.zoom/before)
+      v.zoom=Math.abs(delta)<.00012 ? t.zoom : before*Math.exp(delta*k)
       if(Math.abs(before-t.zoom)>.0000001) {
         const travel=(1/before-1/v.zoom)/(1/before-1/t.zoom)
         v.x=mix(v.x,t.x,travel); v.y=mix(v.y,t.y,travel)
       } else {
         v.x=lerp(v.x,t.x); v.y=lerp(v.y,t.y)
       }
-      if(!hold || !a) v.focus=lerp(v.focus,focus)
+      if(this.inspecting) v.focus=focus
+      else if(!hold || !a) v.focus=lerp(v.focus,focus)
     }
     this.updateOptics()
   }

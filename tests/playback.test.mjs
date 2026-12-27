@@ -31,6 +31,69 @@ function observe(species,offset=0,seed=26,alpha=.375) {
   return {w,camera,play,run,frame,alpha}
 }
 
+test('a manual inspection returns to the same damped shot without losing a paused selection',()=>{
+  for(const species of ['rotifer','daphnia','tardigrade','volvox','paramecium']){
+    const {camera,play,run,alpha,frame}=observe(species,1)
+    run(173)
+    play.cycleSpeed()
+    play.cycleSpeed()
+    play.select(105,225)
+    const before=frame(), clip=play.clip
+    camera.zoomTo(320,686,351)
+    camera.pan(47,-18)
+    for(let i=0;i<80;i++) camera.update(STEP,alpha,true)
+    assert.ok(camera.inspecting && !camera.closeup)
+    assert.equal(camera.view.zoom,320)
+    camera.focusOffset=11
+    camera.update(STEP,alpha,true)
+    assert.ok(Math.abs(camera.view.focus-before.view.focus-11)<1e-8)
+    const manual={...camera.view}
+    camera.resumeCloseup()
+    assert.deepEqual(camera.view,manual)
+    for(let i=0;i<110;i++) camera.update(STEP,alpha,true)
+    assert.ok(camera.closeup && !camera.inspecting && !camera.flight)
+    before.view.focus+=11
+    assert.deepEqual(frame(),before)
+    assert.equal(play.position,173)
+    assert.deepEqual(play.clip,{...clip,focus:11})
+  }
+})
+
+test('manual framing survives seeks and looping, then rejoins the live tracking path after a resize',()=>{
+  const manual=observe('daphnia',1), tracked=observe('daphnia',1)
+  for(const o of [manual,tracked]){
+    o.run(161)
+    o.play.select(155,165)
+    o.play.cycleSpeed()
+  }
+  const {camera,play,alpha}=manual
+  camera.zoomTo(400)
+  for(const o of [manual,tracked]){
+    o.play.seek(155)
+    o.camera.resize(390,844)
+    o.play.reframe()
+    o.play.move(alpha+18)
+    for(let n=0;n<80;n++) o.camera.update(STEP,alpha)
+  }
+  assert.equal(camera.view.zoom,400)
+  assert.ok(camera.inspecting)
+  camera.resumeCloseup()
+  for(let i=0;i<110;i++){
+    for(const o of [manual,tracked]){
+      const a=o.play.move(o.alpha+o.play.speed)
+      o.alpha=a
+      o.camera.update(STEP,a)
+    }
+    if(i===10) assert.ok(camera.flight,'looping should not snap a returning lens to the subject')
+  }
+  assert.ok(!camera.flight)
+  assert.deepEqual(manual.frame(),tracked.frame())
+  assert.deepEqual(play.clip,tracked.play.clip)
+  camera.zoomTo(114)
+  camera.detach()
+  assert.ok(!camera.inspecting && !camera.path && !camera.follow)
+})
+
 test('all five close-ups step backwards and forwards across a key movement and replay the identical field',()=>{
   for(const [species,tick] of [['rotifer',229],['paramecium',504],['daphnia',154],['tardigrade',277],['volvox',240]]) {
     const {w,camera,play,run,frame,alpha}=observe(species)

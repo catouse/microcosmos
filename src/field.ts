@@ -1,10 +1,10 @@
 import { Mesh, DUST, BLOOM, VACUOLE, CHLOROPLAST, SHELL, type Knot } from './mesh.ts'
 import { type Animal, type World, type Position, type Pose, current, random, interpolate, pose,
-  clamp, smooth, TAU, STEP, mouth, mealAge, lengths, point, strandY } from './sim.ts'
+  clamp, mix, smooth, TAU, STEP, mouth, mealAge, lengths, point, strandY, footContacts, BED_END } from './sim.ts'
 import { type View } from './optics.ts'
 import { volvox, paramecium, alga, algaAngle, pearl, mint } from './plankton.ts'
 import { rotifer } from './rotifer.ts'
-import { daphnia, tardigrade } from './animals.ts'
+import { daphnia, filterRim, tardigrade } from './animals.ts'
 
 const {cos, sin} = Math
 export const speciesDraw = {volvox,paramecium,rotifer,daphnia,tardigrade}
@@ -50,14 +50,15 @@ function diatom(g: Mesh, r: number, phase:number) {
   g.ellipse(0,0,b*.47,b*.32,.02,0xfff6c0,.95*ribs,VACUOLE)
 }
 
-function strand(g: Mesh, t: number, n: number, seed: number) {
-  const f = (x:number) => strandY(x,seed,t)
+function strand(g: Mesh, t: number, n: number, seed: number,feet?:ReturnType<typeof footContacts>) {
+  const f = (x:number) => strandY(x,seed,t,feet)
   const r0= 10.4+sin(seed)*2
   const fine=smooth(1.27,4.6,g.px)
   if(fine) {
     // A thin, continuous mucilage sheath joins the individual cells.
     const sheath:Knot[]=[]
-    for(let i=0;i<=2*n;i++) sheath.push([-20*i,f(-20*i),r0+.63])
+    const spacing=feet?5:20
+    for(let x=0;x>=-40*n;x-=spacing) sheath.push([x,f(x),r0+.63])
     g.loft(sheath,0xacde72,.57*fine,SHELL,3)
   }
   for(let i=0;i<n;i++){
@@ -176,6 +177,18 @@ export class Field {
     water.x+=(at.x-d.x)/STEP*follow+(flowX*cos(a.a)-flowY*sin(a.a))*a.size
     water.y+=(at.y-d.y)/STEP*follow+(flowX*sin(a.a)+flowY*cos(a.a))*a.size
     d.z+=a.z-p.z
+    // Fines in the same optical layer split around the retained cell.
+    // Cancel inward velocity in the moving cell's frame, not the camera's.
+    const c=a.prey
+    if(c && a.comb!.bend>0 && Math.abs(c.z-d.z)<c.size*1.6) {
+      const x=d.x-c.previous.x,y=d.y-c.previous.y,r2=x*x+y*y
+      if(r2>0 && r2<6.25*c.size*c.size) {
+        const incoming=(water.x-(c.x-c.previous.x)/STEP)*x+(water.y-(c.y-c.previous.y)/STEP)*y
+        const deflect=Math.min(0,incoming)/r2*(1-smooth(1,6.25,r2/(c.size*c.size)))*smooth(0,1,a.comb!.bend)
+        water.x-=x*deflect
+        water.y-=y*deflect
+      }
+    }
     d.vx=water.x; d.vy=water.y
     d.x+=d.vx*STEP; d.y+=d.vy*STEP
   }
@@ -280,10 +293,10 @@ export class Field {
         }
       } else if(a.species==='tardigrade' && visible(h.x,h.y,476*a.size)) {
         for(let i=0;i<3;i++){
-          const start=point(h,332*a.size,(-103-strandY(-332,a.id,0)-21*i)*a.size)
+          const start=point(h,BED_END*a.size,(-103-strandY(-BED_END,a.id,0)-21*i)*a.size)
           const z=i===0?h.z+4*a.size:h.z-24-i*16
           g.transform(start.x,start.y,h.a-.037*i,a.size*(1+.2*i),z-v.focus,i?.66-.12*i:.91)
-          strand(g,t,17,a.id+i*71)
+          strand(g,t,17,a.id+i*71,i===0?footContacts(a,pose(a,alpha)):undefined)
         }
       }
     }
@@ -293,10 +306,11 @@ export class Field {
       const pos=interpolate(c.previous,c,alpha)
       if(!visible(pos.x,pos.y,c.size*3)) return
       const k = 1-.19*c.bud
-      const angle=algaAngle(c.id,t)
+      const angle=algaAngle(c.id,t)+mix(c.previous.roll??0,c.roll??0,alpha)
       const emerging = c.arrival ? smooth(0,.67,t-c.arrival*STEP) : 1
       g.transform(pos.x,pos.y,angle,1,pos.z-v.focus,emerging*(a ? 1-smooth(0,.17,mealAge(a,alpha)) : .93))
-      alga(g,c.size*k,c.id,!!a,!!c.arrival)
+      const press=a?.comb?clamp(mix(a.comb.previous,a.comb.bend,alpha)/3.4):0
+      alga(g,c.size*k,c.id,!!a,!!c.arrival,.085*press)
       if(c.bud>0){
         g.transform(pos.x+c.size*1.7*c.bud,pos.y,angle*.75,1,pos.z-v.focus)
         alga(g,c.bud*c.size*.89,c.id)
@@ -309,7 +323,13 @@ export class Field {
       const opacity = Math.max(.21,1-z*.29)
       g.transform(p.x,p.y,p.a,a.size,p.z-v.focus,opacity)
       speciesDraw[a.species](g,a,p,t,alpha)
-      if(a.prey && a.swallowed<.19) drawCell(a.prey,a)
+      if(a.prey && a.swallowed<.19) {
+        drawCell(a.prey,a)
+        if(a.comb && (a.comb.bend>0 || a.comb.previous>0)) {
+          g.transform(p.x,p.y,p.a,a.size,p.z-v.focus,opacity)
+          filterRim(g,t,mix(a.comb.previous,a.comb.bend,alpha))
+        }
+      }
     }
   }
 }

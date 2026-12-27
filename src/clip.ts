@@ -1,5 +1,5 @@
 import {readLayout, writeLayout, type AnnotationLayout} from './annotationLayout.ts'
-import {Camera} from './camera.ts'
+import {Camera, MAX_ZOOM} from './camera.ts'
 import {Field} from './field.ts'
 import {initialSpan, Playback, railStart, rates, Recording, validRail} from './playback.ts'
 import {createWorld, divisionSample, MAX_EDDIES, RADIUS, STEP, step, type Eddy, type Species} from './sim.ts'
@@ -99,6 +99,7 @@ export function clipLink(c:Clip,base:string,notes?:AnnotationLayout) {
   if(c.rail!==initialSpan(c.species)) data.set('rail',String(c.rail))
   if(c.light!==100) data.set('light',String(c.light))
   if(c.focus) data.set('focus',String(c.focus))
+  if(c.lens) data.set('lens',[c.lens.zoom,c.lens.x,c.lens.y].join('_'))
   if(c.automatic) data.set('auto','1')
   const actions=pack(c.recording,c.tick+c.end)
   if(actions) data.set('actions',actions)
@@ -130,9 +131,17 @@ export function readClip(url:URL):(Clip & {notes?:AnnotationLayout})|null {
     light<25 || light>185 || Math.abs(focus)>170) return null
   const notes=readLayout(data)
   if(notes===null) return null
+  let lens:Clip['lens']
+  if(data.has('lens')) {
+    const parts=data.get('lens')!.split('_')
+    const [zoom,x,y]=parts.map(Number)
+    if(parts.length!==3 || parts.some(n=>!n.trim()) || !(zoom>=1 && zoom<=MAX_ZOOM) ||
+      !(Math.hypot(x,y)<=8*RADIUS)) return null
+    lens={zoom,x,y}
+  }
   try {
     const recording=unpack(data.get('actions'),tick+end)
-    return {seed,species,id,tick,alpha,light,focus,start,end,rail,speed,automatic,recording,notes}
+    return {seed,species,id,tick,alpha,light,focus,lens,start,end,rail,speed,automatic,recording,notes}
   } catch { return null }
 }
 
@@ -176,6 +185,7 @@ export async function openClip(c:Clip,width:number,height:number,progress?:(perc
   const playback=new Playback(world,field,camera,c.alpha,recording)
   await until(c.tick+c.start,()=>playback.advance())
   playback.openLoop(c)
-  camera.update(0,c.alpha)
+  if(c.lens) camera.applyInspection(c.lens,c.alpha)
+  else camera.update(0,c.alpha)
   return {world,field,camera,playback}
 }

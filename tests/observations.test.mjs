@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {Camera, toScreen, toWorld} from '../src/camera.ts'
 import {createWorld, step, stir, STEP, point, pose, interpolate, clawTarget, divisionSample, rearPattern,
-  sieve, daphniaGut, daughterColony, mealAge} from '../src/sim.ts'
+  sieve, seta, thoracicLimb, daphniaGut, daughterColony, mealAge, bedY, footContacts} from '../src/sim.ts'
 import {Mesh} from '../src/mesh.ts'
 import {daphnia} from '../src/animals.ts'
 import {Field} from '../src/field.ts'
@@ -48,6 +48,40 @@ test('one cell crosses a beating filter, food groove, mouth and gut with a singl
   assert.equal(a.meals,1)
   assert.equal(w.nutrients,budget+1)
   assert.deepEqual(events(),[['release',1],['draw',1],['strain',154],['contact',279],['graze',466]])
+})
+
+test('the captured alga loads only nearby setae and follows their bend until release',()=>{
+  for(const disrupt of [false,true]) {
+    const w=createWorld(),a=w.animals[3]
+    run(w,154)
+    const cell=a.prey
+    assert.equal(a.comb.bend,0)
+    run(w,7)
+    const t=w.tick*STEP,limb=thoracicLimb(2,t)
+    const loaded=sieve(t,a.comb.bend)
+    assert.ok(distance(loaded,sieve(t))>1.8)
+    assert.ok(distance(cell,local(a,loaded))<1e-6)
+    assert.ok(Math.abs(cell.roll)>.1)
+    const tip=j=>{
+      const free=seta(limb,j), bent=seta(limb,j,a.comb.bend)
+      assert.equal(free.x,bent.x)
+      assert.equal(free.y,bent.y)
+      return Math.hypot(bent.ex-free.ex,bent.ey-free.ey)
+    }
+    assert.ok(tip(8)>tip(4) && tip(4)>tip(0))
+    assert.equal(tip(17),0)
+    if(disrupt) stir(w,cell.x,cell.y,284,191,70)
+    let min=0
+    for(let i=0;i<70;i++){
+      const bend=a.comb.bend
+      step(w)
+      assert.equal(a.comb.previous,bend)
+      assert.ok(Math.abs(bend-a.comb.bend)<1.3)
+      min=Math.min(min,a.comb.bend)
+    }
+    assert.ok(min<0 && Math.abs(a.comb.bend)<.01)
+    assert.equal(cell.owner,disrupt?0:a.id)
+  }
 })
 
 test('a jet frees food from the comb or groove, but cannot undo swallowing',()=>{
@@ -123,6 +157,37 @@ test('a prepared sample earns its meals, pauses fission in a jet and preserves b
     run(w,90)
     assert.ok(!a.daughter && w.animals.includes(b))
   }
+})
+
+test('a planted claw indents its own patch of filament, which rebounds as the foot lifts',()=>{
+  const w=createWorld(),a=w.animals[4]
+  // The far foot takes the weight close to this same patch. Compare the
+  // surface with and without the front foot to isolate its elastic recovery.
+  const sag=x=>bedY(a,x,a.age,footContacts(a,a).slice(0,7))-bedY(a,x,a.age)
+  run(w,300)
+  const at=local(a,clawTarget(a,a,3,true,a.age))
+  const x=((at.x-a.anchor.x)*Math.cos(a.anchor.a)+(at.y-a.anchor.y)*Math.sin(a.anchor.a))/a.size
+  const landing=sag(x)
+  let max=0,min=0,previous=landing
+  for(let tick=301;tick<=440;tick++){
+    step(w)
+    const claw=clawTarget(a,a,3,true,a.age)
+    const d=sag(x)
+    if(claw.phase<.62){
+      const q=local(a,claw)
+      const y=((q.y-a.anchor.y)*Math.cos(a.anchor.a)-(q.x-a.anchor.x)*Math.sin(a.anchor.a))/a.size
+      assert.ok(Math.abs(y-bedY(a,x,a.age)-10.4-2*Math.sin(a.id))<1e-6)
+      assert.equal(claw.lift,0)
+    }
+    assert.ok(Math.abs(d-previous)<.68)
+    assert.equal(sag(328),0)
+    max=Math.max(max,d)
+    min=Math.min(min,d)
+    previous=d
+  }
+  assert.ok(max-landing>2.2 && max<6)
+  assert.ok(min<-.08 && min>-.65)
+  assert.ok(bedY(a,x,a.age,[])-bedY(a,x,a.age)>2,'the opposite claw still bears weight')
 })
 
 test('a jet at the raised front foot plants the claws, arrests the stride and then releases it',()=>{

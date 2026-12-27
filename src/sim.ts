@@ -45,13 +45,15 @@ export interface Animal extends Pose {
   lastFeed?: number
   prey: Cell | null
   filtering: number
+  comb?: {previous:number,bend:number,speed:number}
   swallowed: number
   entry: XY
   rest: number
 }
 export interface Cell extends Position {
   id: number
-  previous: Position
+  previous: Position & {roll?:number}
+  roll?: number
   size: number
   owner: number
   arrival: number
@@ -110,6 +112,7 @@ function addAnimal(w: World, species: Species, x: number, y: number, z: number, 
   const p = { x, y, z, a, phase: w.random() * TAU, contraction: 0 }
   const animal: Animal = { ...p, id: w.nextId++, species, size, previous: { ...p,division:0,filtering:0 }, anchor: { ...p },
     vx: 0, vy: 0, alarm: 0, escape: 0, division: 0, fissions:0, daughter: null, age: 0, meals: 0, prey: null, filtering:0, swallowed: 0, entry: {x:0,y:0}, rest: 0 }
+  if(species==='daphnia') animal.comb={previous:0,bend:0,speed:0}
   w.animals.push(animal)
   return animal
 }
@@ -290,16 +293,20 @@ export function thoracicLimb(i:number,t:number) {
   const phase=t*11.2-i*.99, dx=Math.sin(phase)*8.8
   return {x,y,phase,dx,tipX:x+dx+4,tipY:y-56+2.1*Math.cos(phase)}
 }
-export function seta(q:ReturnType<typeof thoracicLimb>,j:number) {
+export function seta(q:ReturnType<typeof thoracicLimb>,j:number,load=0) {
   const bend=(j-8)**2*.061
   const x=q.tipX-j*.84+.63*bend, y=q.tipY+j*.95+.3*bend
   const lag=Math.cos(q.phase+j*.037)
-  return {x,y,bx:x-15+6*lag,by:y-21,
-    ex:x-26+q.dx*.57-j*.86+2.3*lag+bend+.74*Math.sin(j*2.34),
-    ey:y-32+11*Math.sin(j*.11)-3*lag+1.15*bend+.95*Math.cos(j*1.65)}
+  // Bend into the collection chamber, spreading the free ends around the
+  // cell. The attachment stays on the limb and unloaded neighbours keep beating.
+  const pressure=load*(1-smooth(0,7,Math.abs(j-8)))
+  const spread=pressure*(j-8)*.19
+  return {x,y,bx:x-15+6*lag-.46*pressure,by:y-21+.85*pressure,
+    ex:x-26+q.dx*.57-j*.86+2.3*lag+bend+.74*Math.sin(j*2.34)-.74*pressure-spread,
+    ey:y-32+11*Math.sin(j*.11)-3*lag+1.15*bend+.95*Math.cos(j*1.65)+1.12*pressure+.7*spread}
 }
-export function sieve(t:number) {
-  const q=seta(thoracicLimb(2,t),8)
+export function sieve(t:number,load=0) {
+  const q=seta(thoracicLimb(2,t),8,load)
   const b=.71, a=1-b
   return {x:a*a*q.x+2*a*b*q.bx+b*b*q.ex,y:a*a*q.y+2*a*b*q.by+b*b*q.ey}
 }
@@ -310,7 +317,17 @@ export function daphniaGut(u:number) {
     y:-51+50*lift+27*(1-(1-push)**3)+1.36*Math.sin(u*8)}
 }
 function strain(w:World,a:Animal,t:number) {
-  const s=a.size, comb=sieve(t)
+  const s=a.size, flex=a.comb!
+  // The cell presses on the comb during retention. The damped spring keeps
+  // relaxing after transfer or a dislodging jet, even without a new meal.
+  const age=a.filtering-STRAIN
+  const load=a.prey && !a.alarm && age>=0 && age<.52 ?
+    clamp(a.prey.size/s*.36,1,3.2)*(1-smooth(.18,.52,age))*(1-.14*Math.cos(t*11.2-1.98)) : 0
+  flex.previous=flex.bend
+  flex.speed+=STEP*(576*(load-flex.bend)-21*flex.speed)
+  flex.bend+=STEP*flex.speed
+  if(!load && Math.abs(flex.speed)+Math.abs(flex.bend)<.0001) flex.bend=flex.speed=0
+  const comb=sieve(t,flex.bend)
   if(!a.prey && !a.alarm && !a.rest) {
     const cs=Math.cos(a.a),sn=Math.sin(a.a)
     let distance=136
@@ -365,6 +382,11 @@ function strain(w:World,a:Animal,t:number) {
   const q=point(a, s*mix(mix(x,9,lift),108,carry),
     s*(mix(mix(y,-60,lift),-51,carry)-3.4*Math.sin(Math.PI*carry)))
   const grip=.067+.933*smooth(STRAIN-.84,STRAIN,u)
+  if(age>=0 && age<1.36) {
+    // As the cell rolls off the loaded setae the orange eyespot rotates
+    // with it. The freed cell keeps its orientation on interruption.
+    cell.roll=(-.17*flex.bend+.59*lift)*(1-smooth(.71,1.32,age))
+  }
   cell.x=mix(cell.x+water.x*STEP,q.x,grip)
   cell.y=mix(cell.y+water.y*STEP,q.y,grip)
   cell.z=mix(cell.z,a.z,.06+.94*draw)
@@ -399,30 +421,60 @@ function forage(w: World, a: Animal) {
   return angleDelta(Math.atan2(food.y - a.y, food.x - a.x) - a.a)
 }
 
-// The same curved algal filament supports both feet and body, measured in
-// local coordinates relative to the substrate. A planted foot keeps its abscissa.
-export function strandY(x: number, seed: number, t: number) {
-  return 16*Math.sin(x*.013+seed)-16*Math.sin(seed)+x*.055*Math.cos(.65*t+seed)
-}
-export function bedY(a: Animal, x: number, t: number) {
-  return -103 + strandY(x-332,a.id,t) - strandY(-332,a.id,0)
-}
 function crawlDistance(a: Animal, phase: number) {
   return 101*Math.sin((phase-a.anchor.phase)*.054)
 }
-export function clawTarget(a: Animal, p: Pose, i: number, near: boolean, t: number) {
-  const q = (p.phase-i*1.47)/TAU + (near?0:.5)
-  const f = q-Math.floor(q), swing=smooth(.62,1,f)
-  const stance = p.phase+(.31-f)*TAU
-  const start=crawlDistance(a,stance), stride=crawlDistance(a,stance+TAU)-start
-  const x = start+stride*swing+[-148,-58,19,96][i]+(near?0:-16)
-  const reach=12+7*smooth(0,31,Math.abs(stride))
-  const lift = Math.sin(Math.PI*swing)*reach*(1-smooth(0,.85,p.contraction))
-  const y = bedY(a,x,t) + 10.4 + Math.sin(a.id)*2 + lift
+// Solve the eight supports in substrate coordinates before sampling any
+// heights. A claw grips a fixed patch while the body passes over it.
+export function footContacts(a:Animal,p:Pose) {
+  const feet=[]
+  const brace=smooth(.16,.85,p.contraction)
+  for(let j=0;j<8;j++) {
+    const i=j%4,near=j>=4
+    const q=(p.phase-i*1.47)/TAU+(near?0:.5)
+    const phase=q-Math.floor(q), swing=smooth(.62,1,phase)
+    const stance=p.phase+(.31-phase)*TAU
+    const start=crawlDistance(a,stance)
+    const stride=crawlDistance(a,stance+TAU)-start
+    const patch=start+[-148,-58,19,96][i]+(near?0:-16)
+    const x=patch+stride*swing
+    const reach=12+7*smooth(0,31,Math.abs(stride))
+    const lift=Math.sin(Math.PI*swing)*reach*(1-smooth(0,.85,p.contraction))
+    const weight=smooth(0,.078,phase)*(1-smooth(.49,.62,phase))
+    const load=mix(weight*(.78+.22*Math.sin(phase*5)),1.24,brace*(1-smooth(0,4,lift)))
+    // The patch rebounds in place, independently of the advancing foot.
+    const recoil=.29*Math.sin(Math.PI*smooth(.62,.79,phase))*(1-brace)
+    feet.push({x,phase,lift,stride,patch,load,recoil})
+  }
+  return feet
+}
+type Feet=ReturnType<typeof footContacts>
+export const BED_END=332
+export function strandY(x:number,seed:number,t:number,feet?:Feet) {
+  let y=16*Math.sin(x*.013+seed)-16*Math.sin(seed)+x*.055*Math.cos(.65*t+seed)
+  if(feet) {
+    // Compact, smooth bending profile. Only the loaded filament yields.
+    for(const foot of feet) {
+      const d=(x+BED_END-foot.x)/35
+      if(Math.abs(d)<1) y-=3.28*foot.load*(1-d*d)**3
+      if(foot.recoil>0) {
+        const r=(x+BED_END-foot.patch)/35
+        if(Math.abs(r)<1) y+=foot.recoil*(1-r*r)**3
+      }
+    }
+  }
+  return y
+}
+export function bedY(a:Animal,x:number,t:number,feet=footContacts(a,a)) {
+  return -103+strandY(x-BED_END,a.id,t,feet)-strandY(-BED_END,a.id,0)
+}
+export function clawTarget(a:Animal,p:Pose,i:number,near:boolean,t:number,feet=footContacts(a,p)) {
+  const {x,phase,lift,stride,load}=feet[i+(near?4:0)]
+  const y=bedY(a,x,t,feet)+10.4+Math.sin(a.id)*2+lift
   const w = point(a.anchor, x*a.size, y*a.size)
   const dx = (w.x-p.x)/a.size, dy = (w.y-p.y)/a.size
-  const slope=a.anchor.a+Math.atan2(bedY(a,x+4,t)-bedY(a,x-4,t),8)-p.a
-  return {x:dx*Math.cos(p.a)+dy*Math.sin(p.a), y:dy*Math.cos(p.a)-dx*Math.sin(p.a), lift,phase:f,stride,slope}
+  const slope=a.anchor.a+Math.atan2(bedY(a,x+4,t,feet)-bedY(a,x-4,t,feet),8)-p.a
+  return {x:dx*Math.cos(p.a)+dy*Math.sin(p.a), y:dy*Math.cos(p.a)-dx*Math.sin(p.a), lift,phase,stride,slope,load}
 }
 
 function move(w: World, a: Animal, t: number) {
@@ -469,10 +521,10 @@ function move(w: World, a: Animal, t: number) {
     a.contraction = mix(a.contraction, panic ? .92 : 0, .073)
     a.phase += STEP * (1 - smooth(0,.82,a.contraction)) * 2.37
     // Slow, uneven steps along its algal substrate. Feet stop when it braces.
-    const x=crawlDistance(a,a.phase)
-    const left=bedY(a,x-106,t), right=bedY(a,x+106,t)
+    const x=crawlDistance(a,a.phase),feet=footContacts(a,a)
+    const left=bedY(a,x-106,t,feet), right=bedY(a,x+106,t,feet)
     const height=103-16*a.contraction+1.9*Math.sin(a.phase*2)
-    const body=point(h,x*s,(height+left*.28+right*.28+bedY(a,x,t)*.44)*s)
+    const body=point(h,x*s,(height+left*.28+right*.28+bedY(a,x,t,feet)*.44)*s)
     a.x=body.x+a.contraction*fx*.009
     a.y=body.y+a.contraction*fy*.009
     a.a=h.a+Math.atan2(right-left,212)+.012*Math.sin(a.phase)
@@ -563,6 +615,10 @@ function separate(w: World, a: Animal) {
 function drift(w: World, c: Cell, t: number) {
   const p = c.previous
   p.x = c.x; p.y = c.y; p.z = c.z
+  if(c.roll!==undefined) {
+    p.roll=c.roll
+    if(!c.owner) c.roll*=.89
+  }
   c.age += STEP
   if (c.owner) return
   current(w, c.x, c.y, water)

@@ -44,6 +44,54 @@ async function reopen(playback,width=1280,height=720) {
   return restored
 }
 
+test('a selected inspection keeps its framing in exports and links, then returns to the original path',async()=>{
+  const original=scene('daphnia'),p=original.follow(.375)
+  p.select(154,170)
+  p.seek(161)
+  const camera=original.camera
+  camera.focusOffset=-7
+  const tracked=state(original,.375)
+  const link=clipLink(p.clip,base)
+  camera.zoomTo(185,655,351)
+  camera.pan(31,-15)
+  for(let i=0;i<90;i++) camera.update(STEP,.375,true)
+  const manual={...camera.view}
+  const copy=await reopen(p)
+  assert.equal(copy.camera.inspecting,true)
+  copy.playback.seek(161)
+  copy.camera.update(STEP,.375,true)
+  const exported=Array.from(p.selectionFrames(16),s=>({...s.camera.view}))[7]
+  for(const v of [copy.camera.view,exported]) {
+    for(const key of ['x','y','zoom','focus','scale']) assert.ok(Math.abs(v[key]-manual[key])<1e-8,key)
+  }
+  copy.camera.resumeCloseup(true)
+  copy.camera.update(STEP,.375,true)
+  assert.deepEqual(state(copy,.375),tracked)
+  assert.equal(clipLink(copy.playback.clip,base),link)
+  for(const lens of ['1_0','100_0_Infinity','401_3_50','12_3_1e38','0_0_0'])
+    assert.equal(readClip(new URL(link+'&lens='+lens)),null)
+})
+
+test('panning against the edge of the drop cannot build up hidden drag or break a shared view',async()=>{
+  const {camera,follow}=scene('daphnia'),p=follow()
+  p.select(132,200)
+  p.seek(161)
+  const settle=()=>{for(let i=0;i<80;i++) camera.update(STEP,0,true)}
+  settle()
+  camera.zoomTo(1)
+  settle()
+  for(let i=0;i<5;i++) camera.pan(730,0)
+  settle()
+  assert.ok(Math.abs(camera.view.x)<1e-6)
+  camera.zoomTo(60)
+  settle()
+  assert.ok(Math.hypot(camera.view.x,camera.view.y)<1e-6)
+  camera.pan(-65,0)
+  settle()
+  assert.ok(Math.abs(camera.view.x*camera.view.scale-65)<.01)
+  await reopen(p)
+})
+
 test('all five shared close-ups start at the in-point and repeat the exact marked frames',async()=>{
   for(const [species,tick,rate] of [
     ['daphnia',153,.25],['paramecium',504,.5],['rotifer',228,.1],['tardigrade',298,1],['volvox',462,.25]

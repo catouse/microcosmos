@@ -1,8 +1,9 @@
 import './style.css'
 import {createElement, createIcons, BookOpen, Captions, Check, ChevronLeft, ChevronRight, Eye, EyeOff, Pause, Play, Maximize, Minimize, Waves, Hand, Minus, Plus,
   ChevronsDown, CircleDot, Sun, Circle, Scan, RotateCcw, Repeat2, Link, Download, ZoomIn, ScanEye, Gauge, StepBack, StepForward, CornerUpLeft, X} from 'lucide'
-import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, step, STEP, stir, STRAIN,
+import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, step, STEP, STRAIN,
   type Animal, type Species, type World} from './sim.ts'
+import {WaterStroke, dragThreshold} from './flow.ts'
 import {Camera, fieldScale, MAX_ZOOM, toWorld} from './camera.ts'
 import {microscope} from './optics.ts'
 import {Field, speciesDraw} from './field.ts'
@@ -53,6 +54,7 @@ const labels = {
 let display: ReturnType<typeof microscope>
 let paused = false, panMode=false, dirty=true, alpha=0, last=0
 const timeline=bindTimeline(()=>paused,jump)
+const stroke=new WaterStroke()
 let adjustMode: 'light'|'focus'|null = null
 let noticeTimer=0
 let frameQuality=1
@@ -137,17 +139,19 @@ function status(a:Animal) {
       return Math.sin(a.phase)>.36?'触角后划，向前游动':'收回触角，缓慢滑行'
     case 'tardigrade':{
       if(a.contraction>.32) return '重新伸展足肢'
-      if(!camera.closeup) return '用足爪攀附藻丝'
-      const {phase,stride}=clawTarget(a,pose(a,alpha),3,true,a.age)
-      if(phase>.82) return '前爪落下，钩住藻丝'
+      if(!playback) return '用足爪攀附藻丝'
+      const {phase,stride,lift}=clawTarget(a,pose(a,alpha),3,true,a.age)
+      if(phase>.82 && lift>.15) return '前足回落，靠近藻丝'
+      if(phase>.82 || phase<.078) return '前爪落下，钩住藻丝'
       if(phase>.62) return stride<0?'抬起前足，向后探伸':'抬起前足，向前探伸'
       return stride<0?'爪尖抓牢，身体后移':'爪尖抓牢，身体前移'
     }
-    case 'volvox':return camera.closeup?'子群体随母群体转动':'球形群体缓慢旋转'
+    case 'volvox':return playback?'子群体随母群体转动':'球形群体缓慢旋转'
   }
 }
 
 function travel(to:'pond'|'home'|Animal,closeup=false) {
+  stroke.clear()
   closePanel()
   camera.travel(to,reducedMotion.matches,closeup)
   setPlayback(camera.closeup?new Playback(world,field,camera,alpha,recording):null)
@@ -232,7 +236,7 @@ function updateUI() {
   button('plus').disabled=camera.target.zoom>=MAX_ZOOM-.001
   updateText($('#distance'),scale.label)
   $('#scaleBar').style.width=scale.width+'px'
-  $('#dive').hidden=!surface || v.zoom>1.08
+  $('#dive').hidden=!!follow || !surface || v.zoom>1.08
   $('#modes').hidden=v.zoom<1.74 && !playback
   if(playback) {
     button('previous').disabled=!playback.canBack
@@ -250,7 +254,7 @@ function updateUI() {
     updateText($('.activity output'),status(follow))
     const closeup=button('closeup')
     const repeat=needsNewSample(follow)
-    updateText($('#closeup span'),repeat?'重看分裂':observations[follow.species][1])
+    updateText($('#closeup span'),camera.inspecting?'恢复跟拍':repeat?'重看分裂':observations[follow.species][1])
     const active=String(camera.closeup)
     if(closeup.ariaPressed!==active) closeup.ariaPressed=active
     button('resume').hidden=!live
@@ -286,6 +290,7 @@ function changeSpeed() {
 }
 function setPlayback(next:Playback|null) {
   if(playback===next) return
+  stroke.clear()
   editor.setClip()
   if(!annotations.hidden) editor.show(false)
   const changed=!!playback!==!!next
@@ -312,6 +317,7 @@ function replay() {
 }
 function jump(frame:number,play=false) {
   if(!playback || help.open) return
+  stroke.clear()
   playback.seek(frame)
   alpha=playback.startAlpha
   if(paused===play) togglePlay()
@@ -542,13 +548,12 @@ function clickField(x:number,y:number) {
 function zoomBy(factor:number, x?:number,y?:number) {
   const anchor = x!==undefined && y!==undefined ? toWorld(v,x,y) : null
   const centered = anchor && v.zoom<1.74 && Math.hypot(anchor.x,anchor.y)>RADIUS*.89
-  setPlayback(null)
   camera.zoomTo((camera.flight || camera.closeup?v.zoom:camera.target.zoom)*factor,centered?undefined:x,centered?undefined:y)
   dirty=true
   tooltip.hidden=true
 }
 
-const pointers=new Map<number,{x:number,y:number}>()
+const pointers=new Map<number,{x:number,y:number,time:number}>()
 let dragged=false,multitouch=false,pinch=0,downX=0,downY=0
 let hoverX=0, hoverY=0, hovered:Animal|undefined
 function pointerInput() {
@@ -569,13 +574,14 @@ function pointerInput() {
     }
     tooltip.hidden=true
     canvas.setPointerCapture(e.pointerId)
-    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY})
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,time:e.timeStamp})
     if(pointers.size===1) {
       downX=e.clientX; downY=e.clientY
       dismissingAnnotations=!annotations.hidden
       dragged=false
       multitouch=false
     } else {
+      stroke.end()
       dragged=true
       multitouch=true
       const [a,b]=[...pointers.values()]
@@ -599,9 +605,9 @@ function pointerInput() {
       }
       return
     }
-    const dx=x-p.x,dy=y-p.y
+    const dx=x-p.x,dy=y-p.y,next={x,y,time:e.timeStamp}
     if(pointers.size>1) {
-      p.x=x; p.y=y
+      pointers.set(e.pointerId,next)
       const [a,b]=[...pointers.values()],d=Math.hypot(a.x-b.x,a.y-b.y)
       if(d>5 && pinch>5) {
         zoomBy(d/pinch,(a.x+b.x)/2,(a.y+b.y)/2)
@@ -611,32 +617,33 @@ function pointerInput() {
       return
     }
     if(multitouch) return
-    if(!dragged && Math.hypot(downX-x,downY-y)<4) return
-    dragged=true
+    if(!dragged && Math.hypot(downX-x,downY-y)<dragThreshold) return
     if(panMode || e.shiftKey || e.buttons===2 || paused) {
-      setPlayback(null)
+      stroke.end()
       camera.pan(dx,dy,!!live)
       canvas.style.cursor='grabbing'
     } else {
-      const count=Math.min(10,Math.ceil(Math.hypot(dx,dy)/19))
-      for(let i=0;i<count;i++) {
-        const q=(i+.55)/count
-        const at=toWorld(v,p.x+q*dx,p.y+q*dy)
-        const force=clamp(21/v.scale,8,37)
-        stir(world,at.x,at.y,dx*force,-dy*force,clamp(153/v.scale,88,590))
+      let from=p
+      if(dragged) for(const sample of e.getCoalescedEvents?.()??[]) {
+        if(sample.timeStamp<=from.time || sample.timeStamp>=next.time) continue
+        const at={x:sample.clientX,y:sample.clientY,time:sample.timeStamp}
+        stroke.move(from,at)
+        from=at
       }
-      recordInput()
+      stroke.move(from,next)
     }
-    p.x=x;p.y=y
+    dragged=true
+    pointers.set(e.pointerId,next)
     dirty=true
   }
   canvas.onpointerleave=()=>{tooltip.hidden=true}
   canvas.onpointerup=e=>{
     if(!pointers.delete(e.pointerId)) return
+    stroke.end()
     if(e.button===0 && !dragged && !dismissingAnnotations && !pointers.size) clickField(e.clientX,e.clientY)
     canvas.style.cursor=paused||panMode?'grab':'default'
   }
-  canvas.onpointercancel=e=>{pointers.delete(e.pointerId);dragged=true}
+  canvas.onpointercancel=e=>{pointers.delete(e.pointerId);stroke.end();dragged=true}
 }
 
 function controls() {
@@ -675,7 +682,10 @@ function controls() {
   button('closeup').onclick=()=>{
     const a=camera.follow
     if(!a) return
-    if(a.species==='paramecium' && (!live || needsNewSample(a))) observeDivision(a)
+    if(camera.inspecting) {
+      camera.resumeCloseup(reducedMotion.matches)
+      dirty=true
+    } else if(a.species==='paramecium' && (!live || needsNewSample(a))) observeDivision(a)
     else travel(a,!camera.closeup)
   }
   button('resume').onclick=resume
@@ -688,7 +698,7 @@ function controls() {
   }
   button('plus').onclick=()=>zoomBy(1.6)
   button('minus').onclick=()=>zoomBy(1/1.6)
-  zoom.oninput=()=>{setPlayback(null);camera.zoomTo(MAX_ZOOM**(zoom.valueAsNumber/1000));dirty=true}
+  zoom.oninput=()=>{camera.zoomTo(MAX_ZOOM**(zoom.valueAsNumber/1000));dirty=true}
   button('leave').onclick=leave
   const fullscreen=button('fullscreen')
   fullscreen.hidden=!document.fullscreenEnabled
@@ -757,7 +767,7 @@ function controls() {
     const shared=/^#(clip|preset)=/
     if(shared.test(location.hash) || shared.test(new URL(e.oldURL).hash)) location.reload()
   })
-  document.addEventListener('visibilitychange',()=>{last=frames=0;dirty=true})
+  document.addEventListener('visibilitychange',()=>{stroke.clear();last=frames=0;dirty=true})
   pointerInput()
 }
 
@@ -777,14 +787,27 @@ function frame(now:number) {
   const dt=last ? clamp((now-last)/1000,0,.16) : 0
   last=now
   const freeze=paused || editor.dragging || help.open || linkDialog.open
-  if(freeze) frames=0
+  if(freeze) {
+    frames=0
+    stroke.clear()
+  }
   else {
-    alpha+=dt*(playback?.speed??1)/STEP
+    const speed=playback?.speed??1
+    alpha+=dt*speed/STEP
+    // A slow paint can span several simulation steps. Assign each impulse
+    // to its own step before recording, rather than the next rendered frame.
+    while(stroke.active && alpha>=1) {
+      if(stroke.apply(world,v,now-(alpha-1)*STEP*1000/speed)) recordInput()
+      if(playback) playback.move(1)
+      else advance()
+      alpha--
+    }
     if(playback) alpha=playback.move(alpha)
     else while(alpha>=1) {
       advance()
       alpha-=1
     }
+    if(stroke.active && stroke.apply(world,v,now)) recordInput()
   }
   const t=camera.target
   const moving=camera.flight || (!camera.closeup &&

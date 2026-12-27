@@ -1,5 +1,5 @@
 import {Mesh, VACUOLE, GLASS, PIGMENT, FLESH, SHELL, CHLOROPLAST, BLOOM, type Knot} from './mesh.ts'
-import {TAU, random, smooth, mix, clawTarget, interpolate, mealAge, daphniaGut, thoracicLimb, seta, TRANSIT,
+import {TAU, random, smooth, mix, clawTarget, footContacts, interpolate, mealAge, daphniaGut, thoracicLimb, seta, TRANSIT,
   type Animal, type Pose} from './sim.ts'
 import {pearl, gold, amber, ice, granules, alga, algaAngle} from './plankton.ts'
 
@@ -44,7 +44,7 @@ function antenna(g: Mesh, phase: number, front: boolean) {
   }
 }
 
-function filterComb(g:Mesh,i:number,t:number) {
+function filterComb(g:Mesh,i:number,t:number,load:number) {
   const limb=thoracicLimb(i,t)
   const {x,y,phase,dx,tipX,tipY}=limb
   const fine=smooth(1.45,4.7,g.px)
@@ -59,16 +59,33 @@ function filterComb(g:Mesh,i:number,t:number) {
   g.ellipse(hinge,y-25,6.7,10.5,.21+.06*sin(phase),amber,.72,VACUOLE)
   g.hair(tipX-15,tipY+16,tipX-4,tipY+5,tipX,tipY,1.28,pearl,.83,.28)
   for(let j=0;j<18;j++){
-    const {x:u,y:v,bx,by,ex,ey}=seta(limb,j)
-    g.hair(u,v,bx,by,ex,ey,.48+.077*sin(4*j),j%3?0xffefcd:pearl,.74,.09,8)
+    const {x:u,y:v,bx,by,ex,ey}=seta(limb,j,load)
+    const sheen=.71+.09*cos(j*1.6+phase)+.045*load
+    g.hair(u,v,bx,by,ex,ey,.48+.077*sin(4*j),j%3?0xffefcd:pearl,sheen,.09,8)
     if(!fine) continue
     g.dot(u,v,.72,0xfde69d,.86*fine,VACUOLE)
     // Slender setules bridge the spaces between adjacent filter hairs.
     for(let k=1;k<9;k++){
       const f=(k+.27*sin(3*j+k))/10,b=1-f
       const sx=b*b*u+2*b*f*bx+f*f*ex, sy=b*b*v+2*b*f*by+f*f*ey
-      g.hair(sx,sy,sx-1.2,sy-.64,sx-2.87,sy-.21,.124,0xffebba,.68*fine,.18,2)
+      const drag=.55*sin(phase-.85*f+j*.27)+.21*load*f
+      g.hair(sx,sy,sx-1.2,sy-.64+drag*.5,sx-2.87,sy-.21+drag,.124,0xffebba,.68*fine,.18,2)
     }
+  }
+}
+
+// Only the two near edges of the flexing brush pass in front of the alga.
+// Use the same quadratic curves as the submerged comb, including its taper.
+export function filterRim(g:Mesh,t:number,load:number) {
+  const strength=smooth(.05,2.7,load)*smooth(1,3.4,g.px)
+  if(!strength) return
+  const limb=thoracicLimb(2,t)
+  g.section(1)
+  for(const j of [6,11]) {
+    const {x,y,bx,by,ex,ey}=seta(limb,j,load)
+    const r=.48+.077*sin(4*j)
+    g.hair(x+.24,y-.23,bx+.24,by-.23,ex+.24,ey-.23,r*1.32,0x4b6428,.34*strength,.09,8)
+    g.hair(x,y,bx,by,ex,ey,r,pearl,.67*strength,.09,8)
   }
 }
 
@@ -165,7 +182,8 @@ export function daphnia(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
   }
   g.section(-5)
   g.loft([[-58,-65,1],[-17,-61,5],[33,-61,6.1],[74,-58,7],[108,-51,5.6]],0xcdad67,.77,SHELL,8)
-  for(let i=4;i>=0;i--) filterComb(g,i,t)
+  const flex=a.comb!,load=mix(flex.previous,flex.bend,alpha)
+  for(let i=4;i>=0;i--) filterComb(g,i,t,i===2?load:0)
   g.section()
   // Anteriorly directed combs move retained particles along the ventral groove.
   if(fine) for(let j=0;j<54;j++){
@@ -218,19 +236,19 @@ export function daphnia(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
   antenna(g,p.phase,true)
 }
 
-function leg(g: Mesh, i: number, near: boolean, a: Animal, p: Pose, t: number) {
+function leg(g: Mesh, i: number, near: boolean, a: Animal, p: Pose, t: number, feet:ReturnType<typeof footContacts>) {
   const k=1-.18*p.contraction, side=i===0?-1:1
   const x=([-116,-52,11,83][i]+(near?0:-15))*k
   const y=near?-28:-20
-  const claw=clawTarget(a,p,i,near,t)
+  const claw=clawTarget(a,p,i,near,t,feet)
   const flex=claw.lift/19, brace=p.contraction
-  const load=(1-smooth(0,3.8,claw.lift))*(.66+.34*brace)
-  const toe=claw.x-side*(7.8-2.3*flex), bottom=claw.y+10.2-2.3*load
+  const load=.17*(1-smooth(0,2.6,claw.lift))+.77*claw.load
+  const toe=claw.x-side*(8.4-2.3*flex-1.6*load), bottom=claw.y+10.8-3.4*load
   const knee=x*.59+toe*.41+side*(7+flex*6+3*brace)
   const mid=y+(bottom-y)*.44
   const fill=near ? 0xe4c093 : 0xa6a687
-  const low: Knot[]=[[x,y+16,6],[x,y,24+brace*2],[knee,mid,22+flex*2],[toe-3*side,bottom+11,16+brace*3],
-    [toe,bottom,10+1.6*load],[toe+3*side,bottom-2,1]]
+  const low: Knot[]=[[x,y+16,6],[x,y,24+brace*2],[knee,mid,22+flex*2],[toe-3*side,bottom+12,16+brace*3],
+    [toe-side,bottom+4,12+1.6*load],[toe,bottom,8+1.3*load],[toe+.5*side,bottom-2,.8]]
   g.loft(low,fill,near?.41:.33,FLESH,5)
   for(const s of [-1,1]) {
     g.loft([[x+9*s,y+4,1],[knee+8*s,mid+5,4+brace*2+flex],[toe+4*s,bottom+6,2],[toe+2*s,bottom,1]],
@@ -249,27 +267,35 @@ function leg(g: Mesh, i: number, near: boolean, a: Animal, p: Pose, t: number) {
     granules(g,117*i+55,toe,bottom+7,10,7,49,1.55,[0xc88343,0xffcf7d,pearl],.7*fine)
   }
   g.loft(low,fill,near?.81:.61,SHELL,5)
+  // Folds bunch at the ankle as the pad compresses; the rigid hooks pivot
+  // at their sockets instead of stretching with the soft cuticle.
   for(let j=0;j<4;j++) {
-    const h=bottom+5+j*(3.58-flex-.68*load)
-    const bend=sin(i+j)+2.9*flex+1.6*load, cx=toe+(knee-toe)*j*.1
-    g.hair(cx-14*side,h+2,cx,h-5+bend,cx+12*side,h+.6,.84,0x6a4c29,.68,.36,9)
-    g.hair(cx-14*side,h+3.2,cx,h-3.6+bend,cx+10*side,h+1.7,.65,0xffe7bf,.71,.39,9)
+    const h=bottom+5.8+j*(3.8-.64*flex-.82*load)+.42*sin(i+j*2)
+    const bend=1.2*sin(i+j)+1.8*flex+2.25*load
+    const cx=toe-side*(1+j*.65)+(knee-toe)*j*.07
+    const reach=side*(10.6+.96*j+load)
+    const tip=h+.65+1.65*side*sin(j*.81+i+flex)
+    g.hair(cx-reach,h+2,cx,h-5.5+bend,cx+reach,tip,.78,0x68442b,.58,.32,11)
+    g.hair(cx-reach,h+2.9,cx,h-4.6+bend,cx+reach,tip+.88,.52,0xffe7bf,.58,.29,11)
   }
   // Each double claw has a shorter secondary branch. Its contact face
   // rolls into the filament tangent and the soft foot flattens under load.
-  const slope=claw.slope*(1-flex), span=5.3+1.15*flex-.62*brace
+  const slope=claw.slope*(1-flex), span=5.8+1.15*flex-.77*load
   if(near && load) {
-    g.ellipse(claw.x,claw.y-1,13,2.37,slope,0x17280d,.54*load,BLOOM)
-    g.ellipse(claw.x,claw.y-.98,10,1.28,slope,0x26321c,.64*load,PIGMENT)
+    g.ellipse(claw.x,claw.y-1,14,3.19,slope,0x17280d,.7*load,BLOOM)
   }
   for(const j of [-1,1]){
-    const q=toe+j*span, tx=claw.x+j*span*cos(slope), ty=claw.y+j*span*sin(slope)-.54*load
-    const s=side*(1+.11*j), reach=5.9+2.8*flex-1.3*brace
+    const q=toe+j*span, tx=claw.x+j*span*cos(slope), ty=claw.y+j*span*sin(slope)+.81-.33*load
+    const s=side*(1+.11*j), reach=6.8+2.8*flex-2.15*load
     const curve:Knot[]=[[q-1.6*s,bottom+4.6,1.5],[q,bottom+1,3.2],[q+3.1*s,ty+3.1,2.1],
-      [tx,ty,1.39],[tx+4.1*s,ty+1.7,.96],[tx+reach*s,ty+6.5+1.9*load,.06]]
+      [tx,ty,1.39],[tx+3.67*s,ty+1.7,.96],[tx+reach*s,ty+5.9+2.5*load,.06]]
+    if(near && load) {
+      g.ellipse(tx,ty-1.21,4.3+load,.98,slope,0x223616,.72*load,PIGMENT)
+      g.hair(tx-3,ty-1.22-3*slope,tx,ty-2.3,tx+3,ty-1.22+3*slope,.27,0xe2ffa4,.72*load,.17)
+    }
     g.loft(curve,0xb0793b,.99,FLESH,6)
     g.loft(curve,0xfff6dd,.96,SHELL,6)
-    g.hair(q-1.8*s,bottom+3.8,q+2.55*s,ty-.02,tx+1.9*s,ty+.54,.72,pearl,.9,.24,8)
+    g.hair(q-1.8*s,bottom+3.8,q+2.55*s,ty-.02,tx+1.9*s,ty+.54,.52,pearl,.76,.24,8)
     g.loft([[q+.8*s,bottom-1,1.49],[tx-1.4*s,ty+4,1.08],[tx+1.4*s,ty+4.67,.63],
       [tx+(2.8+flex)*s,ty+8.7,.046]],0xf2deb2,.97,FLESH,5)
     g.ellipse(q,bottom+1,3.32,1.72,-.41*s,pearl,.86,VACUOLE)
@@ -277,9 +303,10 @@ function leg(g: Mesh, i: number, near: boolean, a: Animal, p: Pose, t: number) {
 }
 
 export function tardigrade(g: Mesh, a: Animal, p: Pose, t: number) {
+  const feet=footContacts(a,p)
   const k=1-.18*p.contraction, rise=1+.09*p.contraction, wave=.9*sin(p.phase)
   g.section(-39)
-  for(let i=0;i<4;i++) leg(g,i,false,a,p,t)
+  for(let i=0;i<4;i++) leg(g,i,false,a,p,t,feet)
   const body: Knot[]=[[-154,0,.2],[-146,-3,32],[-129,0,49],[-105,4,56],[-88,4,51],[-72,6,61],[-49,8,66],[-29,6,60],
     [-16,4,65],[8,4,68],[33,3,61],[46,2,64],[67,1,63],[89,2,54],[101,1,48],[118,2,51],[136,0,47],[153,-4,32],[162,-7,11],[163,-8,1]]
   for (const q of body) {
@@ -344,5 +371,5 @@ export function tardigrade(g: Mesh, a: Animal, p: Pose, t: number) {
     g.ellipse(x,y,s*(1+.28*sin(v)),s*.73,v,i%3?0xffe7b7:0x765134,(.28+.4*rand())*(i<246?1:detail))
   }
   g.section(6)
-  for(let i=0;i<4;i++) leg(g,i,true,a,p,t)
+  for(let i=0;i<4;i++) leg(g,i,true,a,p,t,feet)
 }
