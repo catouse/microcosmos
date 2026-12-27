@@ -17,6 +17,9 @@
 
 打开[水蚤滤食](https://catouse.github.io/microcosmos/?seed=26&view=filtering)，点时间轴上的「截留」，画面会停在滤毛截住绿藻的瞬间。点「循环」，反复看绿藻怎样被拦住、再被送向口部。五种特写共用顶部播放栏。
 
+- [团藻双鞭毛 · 325×](https://catouse.github.io/microcosmos/?seed=26&view=colony#clip=290-344&speed=0.1&lens=325_55_0&focus=-8&tick=1&id=3)　以 0.1× 速度看同一细胞上的两根鞭毛。回划时根部先转向，弯曲传向末端，相邻细胞依次跟上。
+- [团藻整球](https://catouse.github.io/microcosmos/?seed=26&view=colony#clip=95-480&speed=0.5&lens=34_0_0&tick=1&id=3) · [跟随子群体](https://catouse.github.io/microcosmos/?seed=26&view=colony#clip=115-485&speed=0.5&tick=1&id=3)　留意同一个小球从后侧转到前侧。点「60°」暂停，把焦面从 0 调到 +42 μm，观察焦点从子群体移到母球表面。
+- [子群体细胞 · 400×](https://catouse.github.io/microcosmos/?seed=26&view=colony#clip=295-324&speed=0.1&lens=400_-14_34&focus=6&tick=1&id=3)　停在 5.133 秒，把焦面从 +6 调到 −17 μm，比较前后两层细胞的眼点和细胞间的连接。
 - [轮虫卷入绿藻 · 0.25×](https://catouse.github.io/microcosmos/?seed=26&view=feeding#clip=201-246&speed=0.25&lens=74_70_0&tick=1&id=1)　看轮冠上的长纤毛怎样顺着绿藻边缘弯开。留意橙色眼点，跟着它看口缘短纤毛把绿藻送进咽部。
 - [草履虫分核 · 0.25×](https://catouse.github.io/microcosmos/?seed=26&view=division#clip=286-403&speed=0.25&lens=51_0_4&tick=1740&id=2)　选一颗紫色大核里的亮粒，跟着它看核膜从中间收细、分开，旁边的新口沟逐渐长出纤毛。
 - [胞质桥分离 · 0.25×](https://catouse.github.io/microcosmos/?seed=26&view=division#clip=443-525&speed=0.25&lens=82_0_0&tick=1740&id=2)　看两个子体间的细桥怎样变窄。停在 8.4 秒前后逐帧切换，比较两侧的伸缩泡和纤毛。
@@ -110,7 +113,7 @@ npm run dev
 | `?seed=26&view=division` | 约 3 秒开始分裂。小核先分开，后半部形成新口沟。约 6 秒大核分开，分裂沟逐渐加深。约 8.4 秒两个子体分离，随后镜头跟随前方子体。 |
 | `?seed=26&view=filtering` | 约 2.6 秒时滤毛截住绿藻。绿藻沿腹侧食物沟前进，约 4.7 秒被吞入，约 7.8 秒完成肠道输送。 |
 | `?seed=26&view=climbing` | 镜头在整体步态与前爪之间移动。约 4.5 秒时前足向前探伸，约 5 秒时爪尖落在藻丝上，身体继续前移。 |
-| `?seed=26&view=colony` | 镜头跟随一个子群体的位置和深度。可用焦距控件在母群体表层与内部之间切换。 |
+| `?seed=26&view=colony` | 镜头跟随同一个子群体。约 5.1 秒时它经过母球中心所在的深度，约 7.7 秒时母球自转 90°。 |
 | `?seed=26&view=feeding` | 约 2.5 秒时绿藻随水流转向口部，附近微粒从两侧回流。约 3.8 秒捕获，约 4.5 秒开始挤压，约 7.3 秒完成消化道输送。 |
 | `?seed=26&view=rotifer` | 跟拍整只轮虫，在第一次接触前拖动绿藻周围的水，观察轮冠缩回与重新伸展。 |
 | `?seed=26&view=paramecium` | 约 32 秒时草履虫开始收窄，约 37 秒时两个子体分开。 |
@@ -119,9 +122,13 @@ npm run dev
 
 荷叶和水珠使用[微距底图](docs/asset.md)。显微视野采用分层景深、透明组织和实时形变，供交互观察，尺度和行为经过简化。轮冠和口缘的动作参考了[轮虫纤毛与微粒流向的显微观察](https://plingfactory.de/Science/Atlas/KennkartenTiere/Rotifers/01RotEng/source/Philodina%20megalotrocha.html)。草履虫分裂参考了[纤毛与皮层结构的传承](https://pubmed.ncbi.nlm.nih.gov/31681771/)和[草履虫的核分裂](https://www.mdpi.com/2076-2607/11/4/937)。
 
+团藻的表面细胞和六个子群体随母球绕同一根轴转动。双鞭毛的节拍和斜向划水参考了[团藻鞭毛行波研究](https://pmc.ncbi.nlm.nih.gov/articles/PMC4528573/)和[团藻旋转游动模型](https://pmc.ncbi.nlm.nih.gov/articles/PMC5070036/)。为便于观察，节拍经过放慢。高倍下[景深](https://www.microscopyu.com/microscopy-basics/depth-of-field-and-depth-of-focus)变浅，透明组织按曲面高度和焦面相对位置分层绘制，折射采用屏幕空间近似。
+
 ## 验证记录
 
-自动测试覆盖滤食和中断、水流反应、微粒回流、分裂与子体避让、藻细胞收支、足爪接触、团藻放大时的细胞位置、特写取景和手动接管。播放测试对照五种特写在连续播放、跳转、逐帧往返、循环和回放时的个体、食物、悬浮颗粒和镜头状态，并验证改变水流、重新投藻、切换画幅与长时间观察。
+自动测试覆盖滤食和中断、水流反应、微粒回流、分裂与子体避让、藻细胞收支、足爪接触、团藻的双鞭毛节拍、子群体间距、400× 下的视野边缘、特写取景和手动接管。播放测试对照五种特写在连续播放、跳转、逐帧往返、循环和回放时的个体、食物、悬浮颗粒和镜头状态，并验证改变水流、重新投藻、切换画幅与长时间观察。
+
+团藻特写对照 34× 整球、325× 双鞭毛、400× 子群体和自动跟拍。在 Chromium 和 WebKit 中逐帧往返、改变焦面再复位、重新打开分享链接，比较同一帧的中心像素。用种子 26、52 和 108 各连续模拟一小时，每组施加 124 次水流扰动，逐步检查跟拍焦点、每秒核对坐标和藻细胞收支。
 
 逐帧检查轮冠纤毛与绿藻的接触、绿藻转动和穿过口缘时的速度。草履虫分裂时检查膜面截面顺序、胞体体积和分裂沟宽度，分裂前后对照核内颗粒、膜面纹理、纤毛基体、口沟和液泡的位置。
 

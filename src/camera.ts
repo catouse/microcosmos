@@ -175,7 +175,9 @@ function closeFrame(a:Animal,alpha:number,v:View):Framing {
       const p=pose(a,alpha),s=a.size
       const bud=daughterColony(p.phase,5)
       const at=point(p,bud.x*s,bud.y*s)
-      return {...at,z:p.z+bud.z*s,zoom:magnification(v,49*s,36*s)}
+      // Focus just inside the near wall, keeping both the rim and the
+      // internal cells legible as the colony crosses the equator.
+      return {...at,z:p.z+(bud.z+.53*bud.r)*s,zoom:magnification(v,49*s,36*s)}
     }
   }
 }

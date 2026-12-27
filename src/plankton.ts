@@ -1,5 +1,5 @@
 import { Mesh, BEAD, VACUOLE, BLOOM, GLASS, FLESH, CHLOROPLAST, PIGMENT, CYTOPLASM, type Knot } from './mesh.ts'
-import { daughterColony, rearPattern, random, smooth, mix, TAU, STEP, type Animal, type Pose } from './sim.ts'
+import { colonyFrame, daughterColony, type Position, rearPattern, random, smooth, mix, TAU, STEP, type Animal, type Pose } from './sim.ts'
 
 const {sin,cos,sqrt} = Math
 export const pearl = 0xd8fff7, amber = 0xffc66f, gold = 0xf4d493, ice = 0x96dbea, mint = 0xcaff93
@@ -49,97 +49,151 @@ export function alga(g: Mesh, r: number, key: number, captured = false, green = 
   g.ellipse(.64*a,-.19*b,.048*a,.082*b,.31,0xffc93f,.97*detail)
 }
 
-// The same points remain on the shell at every magnification. At low resolution
-// every third cell carries the colour of its immediate neighbours.
-function colony(g: Mesh, x: number, y: number, r: number, a: number, depth:number, layer:'back'|'front'|'daughter') {
-  const main=layer!=='daughter'
-  const count=main ? 652 : 64
-  const cr=r/sqrt(count)*1.37
-  const projected=g.px*r
-  const fill=smooth(main?16:4,main?57:18,projected)
-  const detail=smooth(3.8,12.5,cr*g.px)
-  const filaments=smooth(62,166,projected)
-  const tilt=.22*sin(a*.46)
-  const ct=cos(tilt),st=sin(tilt)
-  g.section(depth)
-  if(layer!=='front'){
-    g.dot(x,y,r*1.38,0x67d13a,main?.16:.12,BLOOM)
-    g.dot(x,y,r,0x63df53,.57,VACUOLE)
-  }
-  for(let i=0;i<count;i+=fill?1:3){
-    const k = (i+.5)/count * 2 - 1, theta = i*2.399963+a
-    const r0 = sqrt(1-k*k), z=r0*sin(theta)
-    const u = r0*cos(theta)*r, v=(ct*k-st*z)*r
-    const h=z*ct+k*st, px=x+u,py=y+v
-    if(main && (h<0)!==(layer==='back')) continue
-    const alpha=(i%3?fill:1)*(.71+.24*h)
-    const c=[0x80cc24,0x4de439,0xb7f740,0x50c963,0x96e827][i%5]
-    const radius=cr*(.86+.18*sin(18.3*i))*(1+.59*(1-fill))
-    const bend=.55+.45*Math.abs(h)
-    const angle=Math.atan2(-u,v)
-    if(main || detail) g.section(depth+h*r*.89)
-    if(main && filaments && Math.abs(h)<.68) {
-      const wave=theta*4+a*31+i*.6
-      const visible=filaments*(1-smooth(.35,.68,Math.abs(h)))
-      for (const s of [-1,1]) {
-        const bx=px+u*.053+cos(wave)*2.4,by=py+v*.053+sin(wave)*2.4
-        g.hair(px,py,bx,by,px+u*.135+cos(wave+s)*2.84,py+v*.135+sin(wave+s)*2.84,.19,0xc9fbad,visible*.69,.16)
-      }
-    }
-    if(detail) {
-      // Connect adjacent cells on each spherical lattice, including the
-      // smaller daughter colonies. Reject close projections on opposite sides.
-      const gap=main?(i%3?34:21):(i%3?13:8), k1=k-gap*2/count
-      if(k1>-1) {
-        const r1=sqrt(1-k1*k1), t1=theta-gap*2.399963
-        const dx=r1*cos(t1)*r-u,dy=(ct*k1-st*r1*sin(t1))*r-v
-        const dz=(ct*r1*sin(t1)+st*k1-h)*r
-        if(dx*dx+dy*dy+dz*dz<11.5*cr*cr) {
-          g.hair(px,py,px+dx*.51+.12*cr*sin(i),py+dy*.46,px+dx,py+dy,.038*cr,0xdffca2,.64*detail*alpha,.77,3)
-        }
-      }
-    }
-    g.ellipse(px,py,radius,radius*bend,angle,c,alpha,CHLOROPLAST)
-    if(detail) {
-      const k=detail*alpha
-      const dx=radius*cos(angle),dy=radius*sin(angle)
-      g.ellipse(px,py,radius*1.06,radius*bend*1.09,angle,0xc9ff8d,.86*k,VACUOLE)
-      g.ellipse(px-.26*dx,py-.26*dy,radius*.37,radius*.34*bend,angle,0xddf292,.82*k,BEAD)
-      g.ellipse(px-.26*dx,py-.26*dy,radius*.41,radius*.4*bend,angle,0xf3ffc7,.73*k,VACUOLE)
-      g.dot(px+.44*dx,py+.44*dy,radius*.139,0xf78127,.98*k)
-      if(!main && g.px*radius>8){
-        const clear=smooth(8,22,g.px*radius)*k
-        g.ellipse(px+.08*dy,py-.08*dx,radius*.78,radius*.72*bend,angle,0x276126,.64*clear,VACUOLE)
-        g.dot(px+.44*dx+.051*dy,py+.44*dy-.051*dx,radius*.067,0xffdc54,.97*clear)
-        for(let j=-2;j<=2;j++){
-          const sx=px+dx*j*.22,sy=py+dy*j*.22, f=bend*(.76-.07*j*j)
-          g.hair(sx-dy*f,sy+dx*f,sx-dx*.26,sy-dy*.26,sx+dy*f,sy-dx*f,
-            radius*.029,j%2?0xcdf85a:0x366421,.83*clear,.42,4)
-        }
-      }
-      for(let j=0;j<5;j++) {
-        const f=theta+j*2.4, l=.58+.08*cos(i*3+j)
-        g.ellipse(px+l*(dx*cos(f)-dy*bend*sin(f)),py+l*(dy*cos(f)+dx*bend*sin(f)),
-          radius*.21,radius*.122,angle+f, j%2?0xb2ed34:0x326922,k*.84)
-      }
+// Each site keeps its neighbours and beat delay in the rotating frame.
+// Consecutive Fibonacci offsets give the short edges of the spiral lattice.
+function lattice(count:number) {
+  const sites=Array.from({length:count},(_,i)=>{
+    const k=(i+.5)*2/count-1,rho=sqrt(1-k*k),theta=i*2.399963
+    const c=cos(theta),s=sin(theta)
+    return {k,rho,c,s,y:rho*c,z:rho*s,delay:7.9*Math.acos(k)+.26*s,links:[] as number[]}
+  })
+  for(const [i,a] of sites.entries()){
+    for(const gap of [1,2,3,5,8,13,21,34,55,89]){
+      if(i<gap) break
+      const b=sites[i-gap]
+      if((a.k-b.k)**2+(a.y-b.y)**2+(a.z-b.z)**2<16/count) a.links.push(i-gap)
     }
   }
-  g.section(depth)
-  if(layer!=='back') g.dot(x,y,r*1.023,0x9aff64,.62,VACUOLE)
-  g.section()
+  return sites
+}
+const somatic=lattice(652),juvenile=lattice(64)
+const greens=[0x82cd3c,0x4bcc67,0xb7ec4c,0x55bd76,0x9fdd37]
+
+// Sweep obliquely towards the posterior pole. The base leads the distal
+// bend on recovery. The two quadratic arcs meet with a common tangent.
+function flagella(g:Mesh,x:number,y:number,z:number,r:number,n:Position,m:Position,a:Position,wave:number,alpha:number) {
+  const dx=.96*m.x-.28*a.x,dy=.96*m.y-.28*a.y,dz=.96*m.z-.28*a.z
+  const sx=.28*m.x+.96*a.x,sy=.28*m.y+.96*a.y,sz=.28*m.z+.96*a.z
+  for(const sign of [-1,1]){
+    const t=wave+.23*sin(wave)+sign*.06,fold=.5-.5*cos(t)
+    const base=1.09*sin(t+.42)-.28*fold
+    const mid=1.14*sin(t-.26-.52*fold)
+    const tip=1.17*sin(t-.84-1.35*fold)+.31*fold
+    const root=.68*r,spread=sign*.23*r
+    const x0=x+root*n.x+spread*sx,y0=y+root*n.y+spread*sy,z0=z+root*n.z+spread*sz
+    const b=2.55*cos(base),u=2.55*sin(base),fan=sign*(.42-.18*fold)
+    const bx=x0+b*n.x+u*dx+fan*sx,by=y0+b*n.y+u*dy+fan*sy,bz=z0+b*n.z+u*dz+fan*sz
+    const c=5*cos(mid),v=5*sin(mid),arc=sign*(1.12-.63*fold)
+    const cx=bx+c*n.x+v*dx+arc*sx,cy=by+c*n.y+v*dy+arc*sy,cz=bz+c*n.z+v*dz+arc*sz
+    const d=2.55*cos(tip),w=2.55*sin(tip),curl=sign*(.55+.44*sin(t-1.4))
+    const ex=cx+d*n.x+w*dx+curl*sx,ey=cy+d*n.y+w*dy+curl*sy,ez=cz+d*n.z+w*dz+curl*sz
+    g.section(z0)
+    g.dot(x0,y0,.25,0xf3ffb9,.94*alpha)
+    const hx=(bx+cx)/2,hy=(by+cy)/2,hz=(bz+cz)/2
+    g.hair(x0,y0,bx,by,hx,hy,.119,0xbcf8d2,.83*alpha,.73,3,[z0,bz,hz])
+    g.hair(hx,hy,cx,cy,ex,ey,.087,0xbcf8d2,.83*alpha,.22,4,[hz,cz,ez])
+  }
 }
 
-export function volvox(g: Mesh, a: Animal, p: Pose) {
-  const phi=p.phase*.6
-  g.dot(0,0,55,0x49973f,.38,CYTOPLASM)
-  colony(g,0,0,54,phi+a.id,0,'back')
-  for(let i=0;i<6;i++) {
-    const {x:u,y:v,z,r}=daughterColony(p.phase,i)
-    g.section(z)
-    g.dot(u,v,r*1.12,0x35551d,.76,PIGMENT)
-    colony(g,u,v,r,phi+i*2.1,z,'daughter')
+type Visible=(x:number,y:number,r:number)=>boolean
+function colony(g:Mesh,x:number,y:number,z:number,r:number,phase:number,t:number,main:boolean,visible?:Visible) {
+  if(visible && !visible(x,y,1.4*r)) return
+  const rotate=colonyFrame(phase)
+  const sites=main?somatic:juvenile
+  const cr=r/sqrt(sites.length)*(main?1.23:1.33)
+  const fill=smooth(main?16:4,main?57:18,g.px*r)
+  const normals=sites.map(s=>rotate(s.k,s.y,s.z))
+  // Cells overlap in projection at the rim. Keep their occlusion order
+  // continuous when one crosses from the rear hemisphere to the front.
+  const order:number[]=[]
+  for(let i=0;i<sites.length;i+=fill?1:3){
+    const n=normals[i]
+    if(!visible || visible(x+n.x*r,y+n.y*r,main?14:cr*3.5)) order.push(i)
   }
-  colony(g,0,0,54,phi+a.id,0,'front')
+  order.sort((i,j)=>normals[i].z-normals[j].z)
+  const detail=smooth(3.8,12.5,cr*g.px)
+  const filaments=main?smooth(57,160,g.px*r):0
+  const haze=g.section(z)
+  const clear=1-.75*smooth(.3,2,haze)
+  g.dot(x,y,r*1.38,0x6cdb69,(main?.08:.13)*clear,BLOOM)
+  if(!main) g.dot(x,y,r*1.09,0x255332,.66*clear,PIGMENT)
+  const wall=r*1.047
+  g.ellipse(x,y,wall,wall,0,0x69cf87,main?.26:.35,CYTOPLASM,-wall)
+  function surface(front:boolean) {
+    for(const i of order){
+      const n=normals[i]
+      if((n.z>=0)!==front) continue
+      const site=sites[i],px=x+n.x*r,py=y+n.y*r,pz=z+n.z*r
+      const radius=cr*(.94+.135*sin(18.3*i))*(1+.56*(1-fill))
+      g.material(17*i-px,1,31*i%139-py)
+      const blur=g.section(pz)
+      const alpha=(i%3?fill:1)*(.84+.13*n.z)*(1-.8*smooth(.32,2,blur))
+      const fine=detail*alpha*(1-smooth(.45,1.65,blur))
+      if(fine>.01){
+        for(const index of site.links){
+          const other=normals[index]
+          const dx=r*(other.x-n.x),dy=r*(other.y-n.y)
+          const dz=r*(other.z-n.z)
+          g.hair(px+.21*dx,py+.21*dy,px+.51*dx+.13*cr*sin(i),py+.47*dy,px+.79*dx,py+.79*dy,
+            .028*cr,0xcbf9a6,.39*fine,.77,3,[pz+.21*dz,pz+.5*dz,pz+.79*dz])
+        }
+      }
+      const angle=Math.atan2(-n.x,n.y),bend=.59+.41*Math.abs(n.z)
+      g.ellipse(px,py,radius,radius*bend,angle,greens[i%5],alpha,CHLOROPLAST)
+      const beat=filaments*(1-smooth(.42,1.52,blur))*(1-.38*Math.abs(n.z))
+      if(beat<=.01 && fine<=.01) continue
+      // Meridional and azimuthal tangents transport the eyespot, pyrenoid
+      // and basal bodies with the cell, including across the optical axis.
+      const {k,rho,c,s,delay}=site
+      const m=rotate(-rho,k*c,k*s),a=rotate(0,-s,c)
+      if(fine>.01){
+        const mx=m.x*radius,my=m.y*radius,mz=m.z*radius
+        const ax=a.x*radius,ay=a.y*radius,az=a.z*radius
+        g.ellipse(px,py,radius*1.08,radius*bend*1.12,angle,0xd9ffba,.8*fine,VACUOLE)
+        const high=smooth(8,23,g.px*radius)*fine
+        if(high>.01){
+          // Lamellae fan around the pyrenoid. Starch granules occupy
+          // fixed positions in the cup instead of crossing it as it turns.
+          for(let j=-3;j<=3;j++){
+            const slot=j*.194+.027*sin(i*5+j),f=.76-.045*j*j+.063*cos(7*i+j)
+            const sx=px+ax*slot,sy=py+ay*slot,sz=pz+az*slot
+            const bend=.26+.16*sin(i*7)-slot*.29
+            g.hair(sx-mx*f,sy-my*f,sx-ax*bend,sy-ay*bend,sx+mx*f,sy+my*f,
+              radius*.03,j%2?0xb8ef5f:0x27572a,.61*high,.21,3,[sz-mz*f,sz-az*bend,sz+mz*f])
+            const h=i*2.39+j*.9,l=.58+.105*cos(i+j*7)
+            const u=l*cos(h),v=l*sin(h),b=radius*(.102+.052*cos(i*7-j*4))
+            g.section(pz+u*mz+v*az)
+            g.ellipse(px+u*mx+v*ax,py+u*my+v*ay,b*1.26,b*.8,h+angle,
+              j%3?0x50852c:0xdbed69,.78*high)
+          }
+        }
+        g.section(pz+.27*mz-.12*az)
+        const u=px+.27*mx-.12*ax,v=py+.27*my-.12*ay
+        g.ellipse(u,v,radius*.35,radius*.34*bend,angle,0xd1ed95,.92*fine,BEAD)
+        g.ellipse(u,v,radius*.4,radius*.41*bend,angle,0xf3ffc7,.78*fine,VACUOLE)
+        g.section(pz-.55*mz+.21*az)
+        const ex=px-.55*mx+.21*ax,ey=py-.55*my+.21*ay
+        const eye=radius*(.15+.054*k)
+        g.dot(ex,ey,eye,0xff7920,.98*fine)
+        g.dot(ex-.27*eye,ey+.31*eye,.51*eye,0xffdf72,.93*high)
+      }
+      if(beat>.01) flagella(g,px,py,pz,radius,n,m,a,t*TAU*8.25-delay,beat)
+    }
+    g.material()
+  }
+  surface(false)
+  if(main) {
+    const buds=Array.from({length:6},(_,i)=>({...daughterColony(phase,i),i}))
+    buds.sort((a,b)=>a.z-b.z)
+    for(const d of buds) colony(g,d.x,d.y,d.z,d.r,phase+d.i*2.31,t,false,visible)
+  }
+  surface(true)
+  g.section(z)
+  g.ellipse(x,y,wall,wall,0,0xafffb1,main?.42:.68,CYTOPLASM,wall)
+}
+
+export function volvox(g:Mesh,a:Animal,p:Pose,t=a.age,visible?:Visible) {
+  colony(g,0,0,0,54,p.phase,t,true,visible)
 }
 
 // A rounded constriction with zero slope at the equator while the

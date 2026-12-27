@@ -63,9 +63,10 @@ export function microscope(canvas: HTMLCanvasElement, leaf: HTMLImageElement) {
   const indices = gl.createBuffer()
   gl.bindBuffer(gl.ARRAY_BUFFER,attributes)
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices)
-  for(let i=0;i<6;i++){
+  for(const [i,size] of [2,2,2,2,3,4].entries()){
     gl.enableVertexAttribArray(i)
-    gl.vertexAttribPointer(i,i===5 ? 4 : 2,i===5 ? gl.UNSIGNED_BYTE : gl.FLOAT,i===5,FLOATS*4,i*8)
+    const tint=i===5
+    gl.vertexAttribPointer(i,size,tint ? gl.UNSIGNED_BYTE : gl.FLOAT,tint,FLOATS*4,tint ? (FLOATS-1)*4 : i*8)
   }
   gl.bindVertexArray(null)
   function texture(unit: number, tile=false) {
@@ -87,15 +88,21 @@ export function microscope(canvas: HTMLCanvasElement, leaf: HTMLImageElement) {
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,leaf)
   gl.generateMipmap(gl.TEXTURE_2D)
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)
+  // Keep the three geometry passes. The second attachment holds the
+  // focused refraction field, or the near side of each blur circle.
   const targets = [1,.36,.107].map((factor,i)=>{
-    const tex = texture(2+i), fb = gl.createFramebuffer()
+    const fb = gl.createFramebuffer()
     gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0)
-    return {tex,fb,factor,w:0,h:0}
+    const units=[2+i,5+i]
+    for(const [j,unit] of units.entries()){
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0+j,gl.TEXTURE_2D,texture(unit),0)
+    }
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1])
+    return {units,fb,factor,w:0,h:0}
   })
   gl.bindFramebuffer(gl.FRAMEBUFFER,null)
   gl.useProgram(optics.p)
-  for(const [index,name] of ['grain','leaf','sharp','soft','farLayer'].entries()) gl.uniform1i(optics.u[name], index)
+  for(const [index,name] of ['grain','leaf','sharp','soft','farLayer','refraction','nearSoft','nearFar'].entries()) gl.uniform1i(optics.u[name], index)
   gl.useProgram(tissue.p)
   gl.uniform1i(tissue.u.grain,0)
   gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
@@ -128,19 +135,24 @@ export function microscope(canvas: HTMLCanvasElement, leaf: HTMLImageElement) {
       gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER,0,mesh.indices,0,mesh.count)
     }
     setCamera(tissue)
+    gl.uniform2f(tissue.u.focal,mesh.clearRange,mesh.gain)
     gl.enable(gl.BLEND)
     for(const [i,t] of targets.entries()){
-      const tw=Math.max(1,Math.round(width*t.factor)), th=Math.max(1,Math.round(height*t.factor))
+      // Keep the aperture similar at different device pixel ratios.
+      const scale=i===0?1:t.factor/Math.max(1,ratio*.85)
+      const tw=Math.max(1,Math.round(width*scale)), th=Math.max(1,Math.round(height*scale))
       if(tw!==t.w||th!==t.h) {
         t.w=tw; t.h=th
-        gl.activeTexture(gl.TEXTURE0+i+2)
-        gl.bindTexture(gl.TEXTURE_2D,t.tex)
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,tw,th,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
+        for(const unit of t.units) {
+          gl.activeTexture(gl.TEXTURE0+unit)
+          gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,tw,th,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
+        }
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER,t.fb)
       gl.viewport(0,0,tw,th)
       gl.clear(gl.COLOR_BUFFER_BIT)
       gl.uniform1f(tissue.u.layer,i)
+      gl.uniform1f(tissue.u.minWidth,.77*v.width/(v.scale*tw))
       if(mesh.count) gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_INT,0)
     }
     gl.bindVertexArray(null)

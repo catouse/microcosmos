@@ -102,12 +102,27 @@ export const mealAge = (a: Animal, alpha:number) => Math.max(0,a.swallowed-(1-al
 // The posterior lobe is visible before its daughter receives a simulation ID.
 export const rearPattern = (a:Animal) => 13+53*a.id+191*a.fissions
 
+// Body coordinates: +x is the anterior pole. Roll the whole spheroid,
+// then incline its axis towards the objective. The same transform applies
+// to cells, their tangent frames, daughter centres and the tracking lens.
+export function colonyFrame(phase:number) {
+  const c=Math.cos(phase*.6),s=Math.sin(phase*.6)
+  return (x:number,y:number,z:number)=>{
+    const h=y*s+z*c
+    return {x:.8*x-.6*h,y:y*c-z*s,z:.6*x+.8*h}
+  }
+}
+
+// Fixed embedding in the posterior half of the gelatinous matrix. The
+// tracked daughter is number 5, on a wide orbit through the focal plane.
+const daughters=[
+  [-32,3,.2,12.6],[-12,32,-1.54,8.3],[-16,31,-.19,10.5],
+  [-5,36,1.02,7.3],[-18,32,2.32,9.4],[-11,35,-2.72,11.6]
+].map(([x,r,theta,radius])=>({x,y:r*Math.cos(theta),z:r*Math.sin(theta),r:radius}))
+
 export function daughterColony(phase:number,i:number) {
-  const phi=phase*.6, tilt=.55+.21*Math.cos(phi*.63)
-  const r=i===0 ? 13.5 : 6.5+4.1*(.5+.5*Math.cos(i*3.68))
-  const theta=i*TAU/5+phi*.32, span=31+2.6*Math.sin(i*19.89)
-  return i===0 ? {x:3,y:-2,z:-3,r} : {x:span*Math.cos(theta),
-    y:span*Math.sin(theta)*Math.cos(tilt),z:span*Math.sin(theta)*Math.sin(tilt),r}
+  const d=daughters[i]
+  return {...colonyFrame(phase)(d.x,d.y,d.z),r:d.r}
 }
 
 function addAnimal(w: World, species: Species, x: number, y: number, z: number, a: number, size = 1) {

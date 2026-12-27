@@ -1,25 +1,48 @@
+// Both passes use the same aperture. Flat elements can be rejected at
+// the vertex, curved surfaces need the local height of each fragment.
+const focalWeight = `
+uniform float layer;
+uniform vec2 focal;
+float weight(float distance) {
+  float blur = clamp((abs(distance) - focal.x)*focal.y,0.,2.);
+  return 1. - smoothstep(0.,1.,abs(layer - blur));
+}`
+
 export const tissueVertex = `#version 300 es
 precision highp float;
 layout(location=0) in vec2 position;
 layout(location=1) in vec2 local;
 layout(location=2) in vec2 param;
 layout(location=3) in vec2 tangent;
-layout(location=4) in vec2 kindDepth;
+layout(location=4) in vec3 kindDepth;
 layout(location=5) in vec4 tint;
 uniform vec2 center, screen;
-uniform float layer, magnify, axis;
+uniform float magnify, axis, minWidth;
+${focalWeight}
 out vec2 uv, xy, dir;
 out vec4 dye;
 flat out int kind;
+out vec2 axial;
 void main(){
-  float weight = max(0., 1. - abs(layer - kindDepth.y));
-  gl_Position = vec4((position - center) * magnify / screen * 2. + vec2(0., 1.-axis*2.), 0., 1.);
-  if(weight<.002) gl_Position = vec4(3.,3.,0.,1.);
+  kind = int(kindDepth.x);
+  axial = kindDepth.yz;
   uv = param;
   dir = tangent;
   xy = local;
-  dye = tint * vec4(1.,1.,1.,weight);
-  kind = int(kindDepth.x);
+  dye = tint;
+  vec2 p = position - center;
+  if(kind==2) {
+    // A crossing filament can be thinner than a pixel in the defocused
+    // sections. Widen it only there and preserve integrated opacity.
+    float r = max(axial.y,minWidth);
+    p += uv.y * vec2(-dir.y,dir.x) * (r-axial.y);
+    dye.a *= axial.y/r;
+    axial.y = 0.;
+  } else if(axial.y==0. && weight(axial.x)<.002) {
+    gl_Position = vec4(3.,3.,0.,1.);
+    return;
+  }
+  gl_Position = vec4(p * magnify / screen * 2. + vec2(0., 1.-axis*2.), 0., 1.);
 }`
 
 export const tissueFragment = `#version 300 es
@@ -28,9 +51,12 @@ uniform sampler2D grain;
 in vec2 uv, xy, dir;
 in vec4 dye;
 flat in int kind;
-out vec4 color;
+in vec2 axial;
+${focalWeight}
+layout(location=0) out vec4 color;
+layout(location=1) out vec4 auxiliary;
 float sq(float x){return x*x;}
-void main() {
+void shade(out float section) {
   bool tube = kind <= 2 || kind == 9;
   // A second, submicron texture band only resolves in the close field.
   float detail = 1.-smoothstep(.088,.52,length(fwidth(xy)));
@@ -40,6 +66,7 @@ void main() {
   float r2 = tube ? uv.y * uv.y : dot(uv,uv);
   if(kind==3 || kind==4 || kind==6)
     r2 *= 1. + detail * (.029+.025*sin(uv.x*15.+uv.y*7.)+.024*(nano.r-.5));
+  if(kind==10) r2 *= 1. + detail * (.0013+.0021*(nano.b-.5));
   if(tube && kind!=2) {
     float undulation=texture(grain,xy/164.).b-.5;
     r2 *= 1. + detail * (.004+.005*undulation+.005*(nano.b-.5));
@@ -48,8 +75,10 @@ void main() {
   float coverage = 1.-smoothstep(1.-min(.9,aa*.75),1.,r2);
   if(r2>=1.) discard;
   vec3 base = dye.rgb;
-  float opacity = dye.a * coverage;
   float h = sqrt(1. - r2);
+  section = axial.x + axial.y * (kind==10 ? h : h-.67);
+  float opacity = dye.a * coverage * weight(section);
+  if(opacity<.001) discard;
   if(kind==2) {
     color = vec4(base * (1.12-.51*r2+.27*granularity),opacity*h);
     return;
@@ -69,6 +98,13 @@ void main() {
   }
   vec3 N = normalize(vec3(uv, h));
   N.xy = mat2(dir.x,dir.y,-dir.y,dir.x) * N.xy;
+  if(layer==0. && (kind==0 || kind==4 || kind==9 || kind==10)) {
+    // Store the projected surface slope and optical thickness, weighted
+    // by coverage. Thin edges taper to zero instead of tearing the image.
+    float path = h * (kind==4 ? .63 : 1.);
+    vec2 tilt = N.xy * (1. - .42*h) * (axial.y<0. ? -.74 : 1.);
+    auxiliary = vec4(.5+.5*tilt,path,opacity*smoothstep(0.,.32,h));
+  }
   vec3 key = vec3(-.52,.68,.52);
   float phase = dot(N,key);
   float rim = pow(1.-h,.62);
@@ -101,6 +137,16 @@ void main() {
     color = vec4(plastid*(.69+.19*phase+relief*.73+.17*dust)+glint*(.28*edge+.38*highlight+.17*rim), opacity);
     return;
   }
+  if(kind==10) {
+    // A thin, water-rich matrix. Two narrow interfaces surround a
+    // dimmer interval; the thick tissue contour below would hide the roots.
+    float line = exp(-1410.*sq(h-.126)) + .48*exp(-880.*sq(h-.288));
+    float dip = exp(-630.*sq(h-.216));
+    float coat = .18*rim + .23*edge + line*(.63+.37*phase);
+    vec3 c = base * (.26+.25*phase+.38*relief+.31*dust) + glint*(coat+.17*highlight);
+    color = vec4(c*(1.-.68*dip), opacity*(.061+.135*dust+.12*abs(relief)+.35*dip+.76*coat));
+    return;
+  }
   // Differential phase contrast: a dark inner band, a light membrane, then its outer contour.
   float dip = exp(-420.*sq(h-.385));
   float line = exp(-810.*sq(h-.185));
@@ -110,8 +156,7 @@ void main() {
   float spec = bands + glossy;
   float shell = kind==9 ? 1. : 0.;
   float body = kind==1 ? 1. : 0.;
-  float cyt = kind==10 ? 1. : 0.;
-  float textureWeight = .67 + .15*body + .28*shell + .07*cyt;
+  float textureWeight = .67 + .15*body + .28*shell;
   float soft = .24+.23*phase + .073*h + (mottling*.55 + relief*.77 + dust*.35) * textureWeight + .116*body;
   vec3 film = mix(vec3(.68,.93,1.),vec3(1.,.80,.49),smoothstep(-.18,.9,N.y-.48*N.x));
   vec3 c = base * soft + film * spec * (1.-.44*body-.15*shell);
@@ -122,8 +167,17 @@ void main() {
   c += glint * (dust*.13 + .09*rim)*textureWeight;
   c *= 1.-dip*.71;
   float density = .056 + .25*rim + .89*bands + .46*dip + glossy*.37;
-  density += (dust*.17 + abs(relief)*.23)*textureWeight + .09*shell + .052*cyt;
+  density += (dust*.17 + abs(relief)*.23)*textureWeight + .09*shell;
   color = vec4(c,opacity * clamp(mix(density, .92, body),0.,1.));
+}
+void main() {
+  auxiliary = vec4(0.);
+  float section;
+  shade(section);
+  if(layer>0. && section>0.) {
+    auxiliary = color;
+    color = vec4(0.);
+  }
 }`
 
 export const quadVertex = `#version 300 es
@@ -137,7 +191,7 @@ export const opticsFragment = `#version 300 es
 precision highp float;
 in vec2 vUv;
 out vec4 color;
-uniform sampler2D leaf, grain, sharp, soft, farLayer;
+uniform sampler2D leaf, grain, sharp, soft, farLayer, refraction, nearSoft, nearFar;
 uniform vec2 center, screen;
 uniform float axis, magnify, zoom, time, focus, light, radius;
 uniform vec4 waves[6];
@@ -199,18 +253,26 @@ void main() {
   if(zoom>1.005 || glass>.0) {
     vec2 uv = vUv + bend * .009 * magnify / screen;
     float z = smoothstep(1.14,3.74,zoom);
-    vec4 f = texture(sharp,uv);
-    // Gradients of the focused optical density bend rays from deeper layers.
-    vec2 slope = vec2(dFdx(f.a),dFdy(f.a));
-    vec2 refractUV = uv - clamp(slope*10.,vec2(-4.),vec2(4.))/screen;
-    vec4 b = aperture(farLayer,refractUV,1.16);
-    vec4 m = aperture(soft,refractUV,1.02);
+    vec4 film = texture(refraction,uv);
+    // Decode the signed, premultiplied normal. Rays from deeper tissue
+    // travel farther in the transparent medium than near-focus rays.
+    vec2 slope = 2.*film.rg-film.a;
+    float high = smoothstep(36.,215.,zoom);
+    float path = min(.78*magnify,min(screen.x,screen.y)*.016) * (.56+film.b);
+    vec2 ray = path*slope/screen;
+    vec2 focalUV = uv - .18*ray;
+    vec4 f = texture(sharp,focalUV);
+    float small = 1.02+.27*high, large = 1.14+.37*high;
+    vec4 b = aperture(farLayer,uv-ray,large);
+    vec4 m = aperture(soft,uv-.62*ray,small);
+    vec4 front = aperture(nearSoft,uv,small);
+    vec4 veil = aperture(nearFar,uv,large);
     vec3 scatter = vec3(0.);
     if(inside>.0){
-      vec2 dispersion = vec2(.43,-.27)*inside/screen;
-      f.r = mix(f.r,texture(sharp,uv-dispersion).r,.58);
-      f.b = mix(f.b,texture(sharp,uv+dispersion).b,.58);
-      scatter = max(vec3(0.),aperture(sharp,uv,3.77).rgb-f.rgb)*.125;
+      vec2 dispersion = vec2(.32,-.20)*inside/screen + .051*ray;
+      f.r = mix(f.r,texture(sharp,focalUV-dispersion).r,.58);
+      f.b = mix(f.b,texture(sharp,focalUV+dispersion).b,.58);
+      scatter = max(vec3(0.),aperture(sharp,focalUV,3.77).rgb-f.rgb)*.125;
     }
     if(inside>.0) {
       // Dark-field condenser lighting. Three depth scales remain registered to the slide.
@@ -233,7 +295,13 @@ void main() {
     }
     vec4 field = m+b*(1.-m.a);
     field = f+field*(1.-f.a);
-    vec3 halo = (f.rgb * .032 + m.rgb*.14 + b.rgb*.15);
+    // Defocused foreground contributes scattered light but transmits
+    // detail from the section below. It is never bent by that section.
+    front *= 1.-.22*f.a;
+    veil *= 1.-.52*f.a;
+    field = front+field*(1.-front.a);
+    field = veil+field*(1.-veil.a);
+    vec3 halo = f.rgb*.032 + (m.rgb+front.rgb)*.104 + (b.rgb+veil.rgb)*.113;
     vec3 lit = field.rgb * (.94 + light*.04) + halo + scatter;
     vec3 through = base*(1.-field.a)+lit;
     float visible = fade*(.032+.968*z);

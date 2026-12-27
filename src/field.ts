@@ -319,8 +319,15 @@ export class Field {
     for(const c of w.cells) if(!c.owner) drawCell(c)
     for(const a of order) {
       const p: Pose = pose(a,alpha)
-      const z=g.defocus(p.z-v.focus)
-      const opacity = Math.max(.21,1-z*.29)
+      if(a.species==='volvox'){
+        // At high power only a small patch of the shell is visible. Keep
+        // a margin for the longest stroke, nearby blur and water displacement.
+        const c=cos(p.a)*a.size,s=sin(p.a)*a.size
+        g.transform(p.x,p.y,p.a,a.size,p.z-v.focus)
+        volvox(g,a,p,t,(x,y,r)=>visible(p.x+c*x-s*y,p.y+s*x+c*y,r*a.size+36*dpr+3))
+        continue
+      }
+      const opacity=Math.max(.21,1-g.defocus(p.z-v.focus)*.29)
       g.transform(p.x,p.y,p.a,a.size,p.z-v.focus,opacity)
       speciesDraw[a.species](g,a,p,t,alpha)
       if(a.prey && a.species==='daphnia' && a.swallowed<.19) {
