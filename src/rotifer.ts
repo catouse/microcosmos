@@ -1,24 +1,26 @@
 import {Mesh, BEAD, VACUOLE, GLASS, FLESH, SHELL, PIGMENT, CHLOROPLAST, BLOOM, type Knot} from './mesh.ts'
-import {TAU, mealAge, random, smooth, interpolate, type Animal, type Pose} from './sim.ts'
+import {TAU, STEP, mealAge, clamp, mix, random, smooth, interpolate, type Animal, type Pose} from './sim.ts'
 import {alga, algaAngle, pearl, gold, amber, ice, granules} from './plankton.ts'
 
 const {sin,cos} = Math
 
-function corona(g: Mesh, side: number, p: Pose, k: number) {
-  const ext = 1 - p.contraction*.96, phase = p.phase*side
-  const x = 110*k - (1-ext)*8, y = side*(12+15*ext)
+function corona(g: Mesh, side: number, p: Pose, k: number, food:ReturnType<typeof foodPosition>|null) {
+  const pressure=food?.press??0
+  const ext = 1 - p.contraction*.96, phase = p.phase
+  const x = 110*k - (1-ext)*8, y = side*(12+15*ext+pressure*3.4)
   const rx = 10.8*ext, ry = 13+7.8*ext
   const density=smooth(.27,.93,g.px)
-  // Both tangent and axial components vary around the disc. Phase lags produce
-  // a travelling metachronal wave, without rotating the corona itself.
+  // The two metachronal waves travel in opposite directions on fixed roots.
+  // The far row passes behind the translucent disc.
   for (let pass=0;pass<2;pass++) {
+    g.section(pass?3:-7)
     if(pass===1) {
       g.ellipse(x,y,rx*1.16,ry*1.01,.16*side,0xb3dcbd,.76,BEAD)
       g.ellipse(x+1,y,rx*.89,ry*.90,.16*side,0x365959,.80,PIGMENT)
       g.ellipse(x+2,y,rx*.89,ry*.92,.16*side,0xeeffe0,.93,VACUOLE)
       for(let j=0;j<22;j++){
         const u = j*.089- .936, b = Math.sqrt(1-u*u)
-        const f=cos(j*.77-phase)*ext
+        const f=cos(j*.77-phase*side)*ext
         g.hair(x-b*rx*.7,y+u*ry*.84,x+rx*.23+f,y+u*ry*.69+f*.91,
           x+rx*b*.84,y+u*ry*.81,.39,0xd1e4b5,.51+.18*f,.12,6)
       }
@@ -30,23 +32,56 @@ function corona(g: Mesh, side: number, p: Pose, k: number) {
     for(let i=0;i<110;i+=density?1:2) {
       const theta=TAU*(i+.22*sin(i*4.1+side))/110, h=cos(theta), v=sin(theta)
       if ((h>0)!==!!pass) continue
-      const wave=theta*8-phase+.18*sin(theta*3+side*1.1), beat=sin(wave+.4*sin(wave))
+      const wave=phase-side*theta*7+.19*sin(theta*3+side*1.1)
+      const beat=sin(wave+.31*sin(wave)), fold=.5-.5*cos(wave)
       const tx = x + rx * h - v*side*2.1, ty = y+ry*v
       const inner = smooth(.49,1,-v*side)
-      const weight = (1-.5*inner)*(i%2?density:1)*ext
-      const reach = (17.7+sin(theta*5.14)*2.8+1.52*sin(5.6*i)-4.5*inner)*ext
-      const sweep = (side*4.3+beat*7.2)*ext
-      const ex = tx+reach*(.82+.28*h)-v*sweep*.79
-      const ey = ty+v*reach*.52+h*sweep-3.4*side*ext
-      const bx = tx+reach*(.54+.21*h)+cos(wave)*4*ext
-      const by = ty+v*reach*.41+cos(wave)*3.2*ext
-      g.hair(tx,ty,bx,by,ex,ey,.43+.065*sin(i*2.43),pass?0xe5fff1:0xb3f4f6,(pass?.88:.64)*weight,.056,7)
+      const weight = (1-.54*inner)*(i%2?density:1)*ext
+      // A relatively straight effective stroke, followed by a bent recovery
+      // with tip lag. Keep both half-shafts the same length in projection.
+      const half=(10.25+sin(theta*5)*1.14+.58*sin(5.6*i)-2.7*inner)*ext*(.84+.16*h)
+      const tangent=side*(.29+.71*h)
+      const rest=.48*v-.16*side+inner*side*(.21+.37*pressure)
+      let root=rest+tangent*(.49*beat+.74*fold)
+      let tip=rest+tangent*(.49*beat-1.14*fold-.32*sin(wave)*fold)
+      // A nearby cell obstructs just the inward stroke. Rotate the two
+      // segments toward its tangent, letting the free tip trail the bend.
+      if(food && food.x>tx-.35*food.r && food.x<tx+2.1*half+food.r) {
+        const dx=food.x-tx, dy=side*(food.y-ty), r=food.r*(.95-.12*pressure)
+        const distance=Math.hypot(dx,dy,food.z)
+        const load=smooth(-.35*r,.38*r,dx)*(1-smooth(r+1.62*half,r+2.1*half,distance))
+        if(load) {
+          const limit=Math.atan2(dy,Math.max(.01,dx))+Math.asin(Math.min(.98,r/distance))
+          const bend=side*load*clamp(limit-side*(root+tip)*.5,0,1.16)
+          root+=bend*1.12
+          tip+=bend*.78
+        }
+      }
+      const bx=tx+half*cos(root),by=ty+half*sin(root)
+      const ex=bx+half*cos(tip),ey=by+half*sin(tip)
+      g.hair(tx,ty,bx,by,ex,ey,.38+.056*sin(i*2.43),pass?0xe5fff1:0xb3f4f6,
+        (pass?.88:.56)*weight*(1-.25*fold),.13,7)
       if (g.px>1) {
         g.ellipse(tx,ty,.74,.54,theta,0xf6ffdd,.69*weight)
-        g.hair(tx,ty,bx,by,ex-.9,ey+1.2,.18,0xe7f3b6,.38*weight,.11,5)
+        g.hair(tx,ty,bx,by+.37,ex-.43,ey+.63,.15,0xe7f3b6,.39*weight,.11,5)
         if(g.px>2) g.hair(tx,ty,tx-h*1.6,ty-v*1.9,x+rx*h*.53,y+ry*v*.68,.32,0xb2c58b,.66*weight,.13,4)
       }
     }
+  }
+  // Shorter oral cilia guide particles down the groove. They part locally
+  // at the cell envelope while the rest of the band continues beating.
+  g.section(1)
+  const lip=(f:number):Knot=>[(91+25*f)*k,side*(6.4+3.3*f*f+pressure*(1+2.9*f)),.9+.44*sin(f*Math.PI)]
+  const strip=[lip(0),lip(.25),lip(.5),lip(.75),lip(1)]
+  g.loft(strip,0xc2ebbb,.65*ext,FLESH)
+  g.loft(strip,0xecffe2,.85*ext,GLASS)
+  for(let i=0;i<30;i++) {
+    const f=i/29,wave=phase-f*10.4+.13*side
+    const [tx,ty]=lip(f),bend=sin(wave)
+    const reach=(3.7+1.1*cos(wave))*(1-.37*pressure)*ext
+    g.hair(tx,ty,tx-1.98*ext,ty-side*reach*.43,tx-(3.7+1.95*bend)*ext,ty-side*reach,
+      .26,0xf5ffd6,.71*ext,.16,5)
+    if(g.px>1) g.dot(tx,ty,.4,0xf2eac4,.73*ext)
   }
 }
 
@@ -60,25 +95,36 @@ function jaw(g: Mesh, x: number, beat: number, side: number) {
   }
 }
 
-// Render the very same cell beneath the pharynx and cuticle. Its envelope
-// pinches between the two jaws, leaving a bolus of moving chloroplasts.
-function foodInGut(g: Mesh, a: Animal, p: Pose, t:number, u: number, bite: number, alpha: number) {
-  const cell = a.prey
-  if (!cell) return
+function foodPosition(a:Animal,p:Pose,alpha:number) {
+  const cell=a.prey!
   const q = interpolate(cell.previous,cell,alpha)
   const dx = (q.x-p.x)/a.size, dy = (q.y-p.y)/a.size
   const x = dx*cos(p.a)+dy*sin(p.a), y = dy*cos(p.a)-dx*sin(p.a)
+  const r=cell.size/a.size
+  const press=(1-smooth(2,10+r,Math.abs(x-111*(1-.49*p.contraction))))*(1-smooth(r,2*r,Math.abs(y)))
+  return {x,y,z:(q.z-p.z)/a.size,r,press}
+}
+
+// Draw a single cell from open water to the jaws, behind the near rim.
+// Its own coordinates, eyespot and focal depth survive the change of owner.
+function foodInGut(g:Mesh,a:Animal,p:Pose,t:number,u:number,bite:number,alpha:number,food:ReturnType<typeof foodPosition>) {
+  const cell=a.prey!,{x,y,z,r,press}=food
   const crush = smooth(.79,1.33,u)
   const disperse = smooth(2.69,3.49,u)
   const fade = 1-smooth(3.06,3.5,u)
-  const squeeze = .3*smooth(.1,.43,u) + .32*bite*smooth(.56,.81,u)
-  const r = cell.size/a.size
+  const squeeze = .14*press + .3*smooth(.1,.43,u) + .32*bite*smooth(.56,.81,u)
   if(crush<1) {
-    const angle=algaAngle(cell.id,t-u)-p.a
-    const roll=Math.atan2(sin(angle),cos(angle))*(1-smooth(.08,.61,u))
-    g.inset(x,y,roll,1/a.size,smooth(0,.17,u)*(1-crush),()=>{
+    const angle=algaAngle(cell.id,t)+mix(cell.previous.roll??0,cell.roll??0,alpha)-p.a
+    // Choose the nearer long-axis orientation once at capture. Re-wrapping
+    // the angle every frame would flip the eyespot at the ±π boundary.
+    const entry=algaAngle(cell.id,t-u+STEP)+(cell.roll??0)-(a.entry.angle??p.a)
+    const roll=mix(angle,Math.round(entry/Math.PI)*Math.PI,smooth(0,.44,u))
+    const emerging=cell.arrival?smooth(0,.67,t-cell.arrival*STEP):1
+    g.section(z)
+    g.inset(x,y,roll,1/a.size,emerging*(1-crush),()=>{
       alga(g,cell.size,cell.id,true,true,squeeze)
     })
+    g.section()
   }
   const split = smooth(.67,1.27,u)
   if(!split) return
@@ -103,6 +149,7 @@ export function rotifer(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
   const k=1-.49*p.contraction, swell=1+.14*p.contraction, breath=sin(t*3.3+a.id)
   const rand=random(a.id*914)
   const meal = mealAge(a,alpha)
+  const food=a.prey?foodPosition(a,p,alpha):null
   const chew = smooth(.37,.61,meal)*(1-smooth(1.54,2,meal))
   const pulse = (.22+.14*sin(t*6.4))*(1-chew)+chew*(.5+.5*sin((meal-.48)*24))
   const body: Knot[]=[
@@ -133,8 +180,7 @@ export function rotifer(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
   g.ellipse(-64*k,-4,9*k,8,0,0xbffcea,.59,VACUOLE)
   // Flexible digestive tract, broad stomach and paired gastric glands.
   const transit=smooth(1.39,1.96,meal)*(1-smooth(2.48,3.34,meal))
-  const bolus = 111-46*smooth(0,.82,meal)-88*smooth(1.53,3.4,meal)
-  const lumen=(x:number)=>meal ? Math.exp(-(((x-bolus)*.075)**2)) : 0
+  const lumen=(x:number)=>food ? Math.exp(-(((x*k-food.x)*.075)**2)) : 0
   g.loft([[-67*k,-1,.5],[-54*k,-3,7],[-31*k,-1,17],[-9*k,-2,23+breath],[7*k,-1,20],[25*k,1,15],[41*k,0,7+3*transit],[58*k,-1,4]],0x839141,.95,FLESH)
   granules(g,a.id+31,-4*k,-2,29*k,18,170,3.94,[0xb69a3f,0x98b039,0x564f24,0xd5ce65,0xd59e40],.88)
   for(let i=0;i<7;i++){
@@ -149,9 +195,13 @@ export function rotifer(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
     g.hair(9*k,13*s,34*k,13*s,52*k,4*s,.71,gold,.69,.5)
   }
   g.section()
-  const throat:Knot[]=[[18*k,0,7.9],[39*k,0,5.6+3.8*lumen(39)],[63*k,0,11],[80*k,-1,7.3+2*lumen(80)],[96*k,0,6.7+2.1*lumen(96)],[111*k,0,11]]
+  const opening=8.6+3.5*(food?.press??0)+.19*sin(p.phase)
+  const throat:Knot[]=[[18*k,0,7.9],[39*k,0,5.6+3.8*lumen(39)],[63*k,0,11],
+    [80*k,-1,7.3+2*lumen(80)],[96*k,0,6.7+2.1*lumen(96)],[111*k,0,opening]]
   g.loft(throat,0x819279,.79,FLESH)
   g.loft(throat,0xe2f9ec,.90,GLASS)
+  g.ellipse(111*k,0,4.2*k,opening,0,0x29473b,.82,PIGMENT)
+  g.ellipse(111*k,0,4.4*k,opening,0,0xe0efc8,.81,VACUOLE)
   // Muscle rings dilate around the cell, then constrict just behind it.
   if(g.px>.85) for(let j=0;j<19;j++) {
     const x=26+j*4.36
@@ -162,12 +212,8 @@ export function rotifer(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
     g.hair(x*k,-r,(x-5)*k,.7,(x+.8)*k,r,.63,0xf6e4b7,opacity,.62,6)
     g.hair((x+.83)*k,-r,(x-4)*k,.7,(x+1.8)*k,r,.39,0x526d49,opacity,.62,6)
   }
-  if (a.swallowed) foodInGut(g,a,p,t,meal,pulse,alpha)
+  if(food) foodInGut(g,a,p,t,meal,pulse,alpha,food)
   g.ellipse(63*k,0,17*k,18+pulse,.05,0xfce0a6,.91,VACUOLE)
-  const gape = 3.8*(1-smooth(.18,.52,meal))*(a.swallowed ? 1 : a.prey ? .64 : 0)
-  for(const side of [-1,1]) {
-    g.hair(85*k,side*6,102*k,side*(4+gape),114*k,side*(8+gape),.94,0xfcffd9,.82,.66,10)
-  }
   for(const s of [-1,1]) {
     jaw(g,63*k,pulse,s)
     g.loft([[49*k,15*s,1],[61*k,18*s,3],[78*k,17*s,5],[94*k,18*s,7],[109*k,25*s,12],[113*k,26*s,7]],0xc7dfb7,.91,SHELL)
@@ -190,5 +236,5 @@ export function rotifer(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
     g.hair(x+2*k,y-r*.95,x+10*k,y,x+2*k,y+r*.95,.61,0x344936,.82,.45,10)
   }
   g.section(3)
-  for(const s of [-1,1]) corona(g,s,p,k)
+  for(const s of [-1,1]) corona(g,s,p,k,food)
 }

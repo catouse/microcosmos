@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createWorld, step, mouth, point, stir } from '../src/sim.ts'
+import { createWorld, step, mouth, point, pose, stir, STEP } from '../src/sim.ts'
 import { Field } from '../src/field.ts'
 import { Mesh, CHLOROPLAST } from '../src/mesh.ts'
 import { volvox } from '../src/plankton.ts'
@@ -38,6 +38,64 @@ test('tracers enter along the axis, turn at the lips and return on both flanks',
   stir(world,m.x,m.y,230,130,140)
   field.advect(world)
   assert.ok(along(inlet)>0)
+})
+
+test('the feeding wave drives both the entrained cell and nearby water, and stops on retraction',()=>{
+  const w=createWorld(),a=w.animals[0],field=new Field(w)
+  step(w)
+  const cell=a.prey
+  const velocities=[]
+  // Probe the inflow just ahead of the two lobes, outside the oral groove.
+  for(let i=0;i<18;i++) {
+    const m=mouth(a,1), cs=Math.cos(a.a),sn=Math.sin(a.a)
+    const px=m.x+64*cs,py=m.y+64*sn
+    Object.assign(cell,{x:px,y:py,z:m.z,vx:0,vy:0})
+    const [dust]=field.motes=[{x:px,y:py,z:m.z,r:.5,kind:4,vx:0,vy:0}]
+    step(w)
+    field.advect(w)
+    const incoming=-(dust.vx*cs+dust.vy*sn)
+    const cellSpeed=-((cell.x-px)*cs+(cell.y-py)*sn)*60
+    assert.ok(incoming>40 && Math.abs(incoming-cellSpeed)<9,[i,incoming,cellSpeed].join(' '))
+    velocities.push(incoming)
+  }
+  assert.ok(Math.max(...velocities)-Math.min(...velocities)>5)
+  stir(w,a.x,a.y,265,180,190)
+  for(let i=0;i<28;i++) step(w)
+  w.eddies.length=0
+  const [probe]=field.motes=[{...point(a,111*(1-.49*a.contraction)+64,0),r:.5,kind:4,vx:0,vy:0}]
+  field.advect(w)
+  assert.ok(Math.hypot(probe.vx,probe.vy)<.1)
+})
+
+test('the same alga stays visible once from a tightly cropped inlet through the mouth',()=>{
+  const w=createWorld(),a=w.animals[0],g=new Mesh()
+  step(w)
+  const cell=a.prey
+  w.animals=[a]; w.cells=[cell]
+  const f=new Field(w)
+  f.motes=[]
+  let drawn=0,lastAngle
+  const inset=g.inset.bind(g)
+  g.inset=(x,y,angle,...args)=>{
+    const at=point(pose(a,1),x*a.size,y*a.size)
+    assert.ok(Math.hypot(at.x-cell.x,at.y-cell.y)<1e-6)
+    if(lastAngle!=null) assert.ok(Math.abs(angle-lastAngle)<.2,'eyespot flipped')
+    lastAngle=angle
+    inset(x,y,angle,...args)
+  }
+  g.ellipse=(x,y,rx,ry,angle,color,opacity,kind)=>{
+    if(kind===CHLOROPLAST && color===0xa6f31d && opacity>0) drawn++
+  }
+  for(let tick=2;tick<=264;tick++) {
+    step(w)
+    if(tick>9 && tick<195) {lastAngle=undefined;continue}
+    // Aim at the leading edge of the cell. Its owner is initially
+    // outside even the generously padded body bounds.
+    const v={x:cell.x+.65*cell.size,y:cell.y,axis:.45,width:390,height:844,scale:26.74,zoom:400,focus:cell.z}
+    drawn=0
+    f.render(g,w,v,w.tick*STEP,1,a.id)
+    assert.equal(drawn,1,'cell count at step '+tick)
+  }
 })
 
 test('the feeding current remains populated for a minute without altering the food supply',()=>{

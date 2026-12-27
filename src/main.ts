@@ -122,9 +122,9 @@ function status(a:Animal) {
       return '轮冠展开，滤食水中微粒'
     case 'paramecium':
       if(a.daughter) return '分裂完成，两个子体分开'
-      if(a.division>.8) return '分裂沟加深，胞质桥收窄'
-      if(a.division>.55) return '大核分开，腰部缢缩'
-      if(a.division>.29) return '大核中部收窄，新口沟形成'
+      if(a.division>=.81) return '分裂沟加深，胞质桥收窄'
+      if(a.division>=.56) return '大核分开，腰部缢缩'
+      if(a.division>=.31) return '大核中部收窄，新口沟形成'
       if(a.division) return '胞体伸长，大核拉长'
       if(live && a===world.animals[0] && !a.fissions) return '已摄食的样本，即将分裂'
       return a.rest?'摄入藻细胞':'纤毛摆动，游动觅食'

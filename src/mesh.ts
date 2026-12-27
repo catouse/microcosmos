@@ -17,6 +17,8 @@ export class Mesh {
   private cos = 1
   private sin = 0
   private unit = 1
+  private textureX = 0
+  private textureUnit = 1
   private alpha = 1
   private depth = 0
   private focalDistance = 0
@@ -45,6 +47,12 @@ export class Mesh {
     this.unit = size; this.alpha = alpha; this.focalDistance = focalDistance
     this.section()
     this.px = size * this.scale
+  }
+  // Keep a dividing membrane in its parent's material coordinates even
+  // after each half gets its own position, orientation and scale.
+  material(x = 0, unit = 1) {
+    this.textureX = x
+    this.textureUnit = unit
   }
   // A captured cell keeps its own texture coordinates and orientation while
   // being drawn between the back and front surfaces of the animal.
@@ -77,7 +85,7 @@ export class Mesh {
     const k = this.vertices++ * FLOATS, d = this.data
     d[k] = this.cx + (this.cos * x - this.sin * y) * this.unit
     d[k+1] = this.cy + (this.sin * x + this.cos * y) * this.unit
-    d[k+2] = x; d[k+3] = y
+    d[k+2] = this.textureX+x*this.textureUnit; d[k+3] = y*this.textureUnit
     d[k+4] = u; d[k+5] = v
     d[k+6] = this.cos * dx - this.sin * dy
     d[k+7] = this.sin * dx + this.cos * dy
@@ -108,11 +116,18 @@ export class Mesh {
   dot(x: number, y: number, r: number, rgb: number, alpha: number, mode = BEAD) {
     this.ellipse(x,y,r,r,0,rgb,alpha,mode)
   }
-  private pair(x: number, y: number, r: number, dx: number, dy: number, dr: number, mode: number, rgb: number, alpha: number) {
-    const l = Math.sqrt(dx*dx+dy*dy) || .0001
-    const tx = dx / l, ty = dy / l, s = -dr / l
+  private pair(x: number, y: number, r: number, dx: number, dy: number, dr: number, mode: number, rgb: number, alpha: number, axial = false) {
     const half = Math.max(.68 / this.px, r)
     const c = this.tint(rgb,alpha * Math.min(1, r / half))
+    if (axial) {
+      // Broad shells use parallel slices. Tilting them into a tight bend
+      // folds the inner rim over itself. Each edge still has its own slope.
+      this.vertex(x,y-half,(dy-dr)/dx,-1,1,0,mode,c)
+      this.vertex(x,y+half,(-dy-dr)/dx,1,1,0,mode,c)
+      return
+    }
+    const l = Math.sqrt(dx*dx+dy*dy) || .0001
+    const tx = dx / l, ty = dy / l, s = -dr / l
     this.vertex(x+ty*half,y-tx*half,s,-1,tx,ty,mode,c)
     this.vertex(x-ty*half,y+tx*half,s,1,tx,ty,mode,c)
   }
@@ -130,7 +145,7 @@ export class Mesh {
     }
   }
   // Catmull-Rom centreline interpolates both radius and position.
-  loft(points: Knot[], rgb: number, alpha: number, mode = GLASS, detail = 4) {
+  loft(points: Knot[], rgb: number, alpha: number, mode = GLASS, detail = 4, axial = false) {
     if (this.px > 4) detail = Math.min(detail*3,Math.ceil(detail*Math.sqrt(this.px/4)))
     const last = points.length-1, n = last * detail
     this.reserve((n+1)*2,n*6)
@@ -146,7 +161,7 @@ export class Mesh {
         f0*a[0]+f1*b[0]+f2*c[0]+f3*d[0], f0*a[1]+f1*b[1]+f2*c[1]+f3*d[1],
         Math.max(.02,f0*a[2]+f1*b[2]+f2*c[2]+f3*d[2]),
         g0*a[0]+g1*b[0]+g2*c[0]+g3*d[0], g0*a[1]+g1*b[1]+g2*c[1]+g3*d[1],
-        g0*a[2]+g1*b[2]+g2*c[2]+g3*d[2],mode,rgb,alpha)
+        g0*a[2]+g1*b[2]+g2*c[2]+g3*d[2],mode,rgb,alpha,axial)
       if (i) this.quad()
     }
   }

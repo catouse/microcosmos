@@ -1,5 +1,5 @@
 import { Mesh, BEAD, VACUOLE, BLOOM, GLASS, FLESH, CHLOROPLAST, PIGMENT, CYTOPLASM, type Knot } from './mesh.ts'
-import { daughterColony, rearPattern, random, smooth, mix, TAU, type Animal, type Pose } from './sim.ts'
+import { daughterColony, rearPattern, random, smooth, mix, TAU, STEP, type Animal, type Pose } from './sim.ts'
 
 const {sin,cos,sqrt} = Math
 export const pearl = 0xd8fff7, amber = 0xffc66f, gold = 0xf4d493, ice = 0x96dbea, mint = 0xcaff93
@@ -142,60 +142,92 @@ export function volvox(g: Mesh, a: Animal, p: Pose) {
   colony(g,0,0,54,phi+a.id,0,'front')
 }
 
-// The macronucleus first lengthens as a single body. Only after its centre
-// constricts do its two ends travel separately into the nascent cells.
-function nuclei(g:Mesh, split:number, size:number, fine:number) {
-  const stretch=smooth(.01,.55,split), pinch=smooth(.21,.55,split)
-  const apart=smooth(.55,.98,split)
-  const half=22*size, center=-10*size
+// A rounded constriction with zero slope at the equator while the
+// original surface still spans it. Recover the curved poles as they part.
+const roundTip=(d:number,spread:number)=>sqrt(d/sqrt(d*d+spread*spread))
+
+// The nuclear envelope and its granules share a material coordinate. At
+// separation only the strip topology changes; neither half is re-seeded.
+function nuclei(g:Mesh,split:number,size:number,fine:number,seed:number,rear:number) {
+  const stretch=smooth(.015,.50,split), pinch=smooth(.24,.56,split)
+  const apart=smooth(.56,.945,split), separate=split>=.56
+  const half=22*size, center=-10*size*(1-stretch*(1-apart))
   const distance=mix(half,71,apart)
-  const radius=(x:number)=>Math.sqrt(Math.max(0,1-x*x))*(8.93-1.1*x+.5*cos(5*x))
+  const radius=(x:number)=>sqrt(Math.max(0,1-x*x))*(8.93-1.1*x+.5*cos(5*x))
   const axis=(x:number)=>7-3.17*sin(2.25*x)
-  const separate=split>=.55
-  const tiny=smooth(.039,.31,split)
-  for(const side of [1,-1]) {
-    if(side===1 || separate) {
-      const cx=center+(separate?side*distance:0), length=separate?half:half*(1+stretch)
-      const section=(u:number)=>{
-        const x=separate?u:2*u-(u<0?-1:1)
-        const r=separate?radius(x):mix(radius(u),radius(x),pinch)
-        const cy=separate?axis(x):mix(axis(u),axis(x),pinch*smooth(0,.21,Math.abs(u)))
-        return {x:cx+length*u,y:cy*size,r:r*size}
-      }
-      const shell:Knot[]=[]
-      for(let i=0;i<=32;i++) {
-        const {x,y,r}=section(-cos(Math.PI*i/32))
-        shell.push([x,y,r+.12])
-      }
-      g.loft(shell,0x9680c0,.88,FLESH,3)
-      const count=separate?76:Math.round(76*(1+stretch))
-      const rand=random(31)
-      for(let i=0;i<count;i++){
-        const {x,y,r}=section(rand()*1.88-.94)
-        const v=y+r*(rand()-.5)*1.62,s=(.33+rand()**2*1.16)*size
-        g.ellipse(x,v,s,s*.74,rand()*TAU,[0x664694,0xf3d8ff,0xc397c6,ice][i%4],.69*fine,i%4?BEAD:VACUOLE)
-      }
-      g.loft(shell,0xe8cfea,.76,GLASS,3)
+  const section=(u:number,side=0):Knot=>{
+    const sign=side || (u<0?-1:1)
+    const q=side?u:2*u-sign
+    const tip=1+q*sign
+    const y=axis(q)-(axis(-sign)-7)*(1-smooth(0,.74,tip))*(1-apart)
+    const x=side?center+side*distance+half*u:center+half*(1+stretch)*u
+    const r=radius(q)*mix(roundTip(tip,.046),1,smooth(.56,.72,split))
+    const neck=.81*smooth(.34,.48,split)*(1-smooth(.505,.56,split))*(1-smooth(0,.19,Math.abs(u)))
+    return [x,size*mix(axis(u),y,pinch),size*(mix(radius(u),r,pinch)+neck)]
+  }
+  const envelope=(side:number)=>{
+    const shell:Knot[]=[]
+    for(let i=0;i<=40;i++) {
+      const u=-cos(Math.PI*i/40)
+      // More sections near the constriction, without duplicating the neck.
+      shell.push(section(side?u:u*Math.abs(u),side))
     }
-    const offset=mix(0,separate?distance:half*stretch,tiny)
-    const x=offset*side, y=-4*size
-    const r=3.55*size*(side===1?1:tiny)
-    if(!r) continue
-    g.dot(x,y,r,0xbb79af,.93)
-    g.dot(x,y,r*1.13,0xf5d6fb,.79,VACUOLE)
-    g.dot(x-.51*r,y+.2*r,r*.32,0x6e367c,.94)
+    return shell
+  }
+  const shells=separate?[envelope(-1),envelope(1)]:[envelope(0)]
+  for(const s of shells) g.loft(s,0x9680c0,.9,FLESH,3,true)
+  const partition=smooth(.04,.43,split)
+  for(const s of [1,-1]) {
+    const opacity=s===1?1:partition
+    if(!opacity || !fine) continue
+    const rand=random((s===1?seed:rear)*31)
+    for(let i=0;i<76;i++){
+      const q=rand()*1.88-.94
+      const u=s===1?mix(q,(q+1)*.5,partition):(q-1)*.5
+      const [x,y,r]=separate?section(q,s):section(u)
+      const v=y+r*(rand()-.5)*1.52, b=(.33+rand()**2*1.16)*size
+      const grain=Math.min(b,.31*r)
+      g.ellipse(x,v,grain,grain*.74,rand()*TAU,[0x664694,0xf3d8ff,0xc397c6,ice][i%4],
+        .76*fine*opacity,i%4?BEAD:VACUOLE)
+    }
+  }
+  for(const s of shells) g.loft(s,0xe8cfea,.84,GLASS,3,true)
+
+  // The micronucleus elongates and partitions before the larger nucleus.
+  const spindle=smooth(.045,.23,split), poles=smooth(.16,.37,split)
+  const offset=mix(4.3*size*spindle,stretch*distance,poles)
+  const y=-4.8*size, r=3.45*size
+  if(spindle && poles<1) {
+    for(let j=-2;j<=2;j++) {
+      const h=j*size*(1-poles)
+      g.hair(-offset,y,0,y+2.8*h,offset,y,.32*size,0xeccbf8,.8*(1-poles),.85)
+    }
+    g.ellipse(0,y,offset+r,r*(1-.72*poles),0,0xf2c5ec,.92*(1-poles),VACUOLE)
+  }
+  for(const s of [1,-1]) {
+    const k=s===1?1:spindle
+    if(!k) continue
+    const x=offset*s
+    g.dot(x,y,r,0xbb79af,.92*k)
+    g.dot(x,y,r*1.13,0xf5d6fb,.84*k,VACUOLE)
+    g.dot(x-.42*r,y+.2*r,r*.33,0x6e367c,.94*k)
+    if(fine) granules(g,23,x,y,r*.81,r*.83,14,r*.19,[0xffd8ed,0x7e4c99],fine*k*.73)
   }
 }
 
 function contractileVacuole(g:Mesh,x:number,y:number,size:number,side:number,time:number,phase:number,fine:number){
-  const fill=(time*.31+phase+(side+1)*.22)%1
+  const fill=(time*.31+phase+(side+1)*.22+1)%1
   const k=.25+.75*smooth(0,.89,fill)*(1-smooth(.89,1,fill))
   for(let i=0;i<8;i++) {
     const theta=i*TAU/8+.36*side+.097*sin(i*11.49+side),dx=cos(theta)*size,dy=sin(theta)*size
     const reach=16+1.4*sin(i*2.74)
     const fullness=(1.68-1.08*k+.09*cos(time*5+i))*size
-    g.loft([[x+dx*2,y+dy*2,.5*size],[x+dx*8,y+dy*8,fullness],
-      [x+dx*13-dy*1.8,y+dy*13+dx*1.8,.94*size],[x+dx*reach,y+dy*reach,.07]],ice,.89,GLASS,3)
+    const canal:Knot[]=[[x+dx*2,y+dy*2,.5*size],[x+dx*8,y+dy*8,fullness],
+      [x+dx*13-dy*1.8,y+dy*13+dx*1.8,.83*size],[x+dx*reach,y+dy*reach,.07*size]]
+    if(fine) g.loft(canal,0x649a9c,.53*fine,FLESH,3)
+    g.loft(canal,ice,.89,GLASS,3)
+    g.hair(x+dx*3,y+dy*3,x+dx*9-dy*.74,y+dy*9+dx*.74,x+dx*13-dy*1.8,y+dy*13+dx*1.8,
+      .22*size,pearl,.77*fine,.35)
     g.ellipse(x+dx*9,y+dy*9,2.51*size,fullness,theta,0xd5ffef,.77*fine,VACUOLE)
     g.hair(x+dx*12,y+dy*12,x+dx*15+dy*2,y+dy*15-dx*2,x+dx*reach+dy*4,y+dy*reach-dx*4,.27*size,ice,.68*fine)
   }
@@ -204,40 +236,57 @@ function contractileVacuole(g:Mesh,x:number,y:number,size:number,side:number,tim
 }
 
 export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
+  g.material(a.textureX,a.size)
   const seed=a.pattern??a.id, rear=rearPattern(a)
-  const split=mix(a.previous.division,a.division,alpha), length=91+51*split, size=1-.22*split
-  const swell=smooth(.03,.86,split), waist=smooth(.20,1,split), duplication=smooth(.11,.68,split)
+  const split=mix(a.previous.division,a.division,alpha)
+  const growth=smooth(0,1,split),length=91+51*growth,size=1-.22*growth
+  const swell=smooth(.03,.79,split), waist=smooth(.21,.94,split), duplication=smooth(.11,.68,split)
   const lobe=(x:number)=>33.5*sqrt(Math.max(0,1-x*x))*(1+.14*x+.037*sin(x*7.3))
   const wave=(x:number,id:number)=>(2.4*sin(x*3.5+t*3+id)+2*sin(x*2.2+1))*(1-smooth(.73,1,Math.abs(x)))
   const ripple=(x:number)=>mix(wave(x,seed),.78*wave(2*x-(x<0?-1:1),x<0?rear:seed),waist)
+  // Withdraw the facing poles to leave a short bridge. After it breaks,
+  // each newborn rounds off its own pole over the first fraction of a second.
+  const newborn=a.fissions?1:a.pattern?-1:0
+  const age=a.age-(1-alpha)*STEP
+  const recovery=newborn?1-smooth(0,.36,age):0
+  const tips=newborn?smooth(.26,.65,age):1
+  const bridge=5.1*smooth(.74,.95,split)
+  const axial=(x:number,side=Math.sign(x))=>length*x+
+    side*bridge*(1-smooth(0,.32,2*Math.abs(x)))+
+    newborn*recovery*(5.1/.78)*(1-smooth(0,.32,1+newborn*x))
+  // Blend section areas as the cell lengthens. A smooth equator avoids a
+  // sharp fold where the two nascent ellipsoids would otherwise intersect.
+  const rounding=mix(.19,.024,smooth(.6,.96,split))
   const width=(x:number)=>{
-    const body=lobe(x)
-    if(!waist) return body
-    const half=.78*lobe(2*x-(x<0?-1:1))
-    // A round furrow leaves a thin, continuous bridge until scission.
-    const neck=1-smooth(0,.13,Math.abs(x))
-    return mix(body*(1-.065*swell),half,waist)+1.3*waist*neck*(1-smooth(.955,1,split))
+    const pole=1+newborn*x
+    const body=lobe(x)*(recovery?mix(1,roundTip(pole,.024),recovery):1)
+    if(!split) return body
+    const q=2*x-(x<0?-1:1)
+    const half=.78*lobe(q)*roundTip(2*Math.abs(x),rounding)
+    const neck=waist*(1-smooth(0,.072,Math.abs(x)))*(1.84-1.72*smooth(.93,1,split))
+    return sqrt(mix(91*body*body,142*half*half,waist)/length+neck*neck)
   }
   const outline:Knot[]=[]
-  const rings=split>0?64:28
-  for(let i=0;i<=rings;i++){
-    const q=i/rings
-    const u=split?(q<.5?-1:1)*(.5+.5*cos(TAU*q)):-cos(q*Math.PI)
-    outline.push([length*u,ripple(u),width(u)])
+  for(let i=0;i<=64;i++){
+    const x=(i<32?-1:1)*(.5+.5*cos(TAU*i/64))
+    if(i===32 && bridge>.25) {
+      for(const f of [-1,-.58,0,.58,1])
+        outline.push([f*bridge,ripple(0),width(0)*(1-.38*smooth(.795,.94,split)*(1-f*f))])
+    } else outline.push([axial(x),ripple(x),width(x)])
   }
   const fine=smooth(.32,1.02,g.px)
   const coat=(side:number,strength:number)=>{
     if(!strength) return
     for(let i=0;i<230;i+=fine?1:2){
       const u=TAU*(i+.12*sin(i*13.58))/230, c=cos(u), sy=sin(u)>0?1:-1
-      const x=side?(c+side)*.5:c, x0=length*x, y0=ripple(x)+sy*width(x)
+      const x=side?(c+side)*.5:c, x0=axial(x,side || Math.sign(x)), y0=ripple(x)+sy*width(x)
       const phi=u*17-p.phase*1.38+.36*sin(u*4)
       const k=(6.4+1.3*sin(7*u+1.5)+sin(11*u)+.53*sin(i*47)+3.4*smooth(.97,1,-c))*size
-      const nx=.47*c, ny=sin(u), l=Math.hypot(nx,ny)||1
+      const nx=.47*mix(x,c,waist), ny=sin(u), l=Math.hypot(nx,ny)||1
       const tx=ny/l, ty=-nx/l
       const swing=(3.2*sin(phi+.44*sin(phi))-2.8*sy)*size
       const brush=size*(4+1.14*sin(phi))
-      const fade=side?1-smooth(.87,1,-c*side)*(1-smooth(.89,1,split)):1
+      const fade=side?smooth(.035,.17,1+c*side):mix(tips,1,smooth(.035,.17,1+c*newborn))
       g.hair(x0,y0,x0+nx/l*brush+tx*sin(phi+1.6)*2*size,y0+ny/l*brush+ty*sin(phi+1.6)*2*size,
         x0+nx/l*k+tx*swing,y0+ny/l*k+ty*swing,.35*size,0xbaf7ed,.74*strength*fade*(i%2?fine:1),.18,5)
     }
@@ -246,18 +295,31 @@ export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
   coat(0,1-renewal)
   coat(-1,renewal);coat(1,renewal)
   g.section(-17*size)
-  g.loft(outline,0x9fdae5,.87,GLASS,3)
+  g.loft(outline,0x9fdae5,.87,GLASS,3,true)
   // Rows of kinetosomes run diagonally over the curved pellicle.
   if(fine) for(let row=0;row<13;row++){
     const h=(row-6)/6.65
-    for(let i=0;i<39;i++){
-      const x=-.95+i*.049-row*.001
-      const u=length*x,v=ripple(x)+width(x)*(h+.054*sin(3.3*x+row*.3))
-      g.ellipse(u,v,.92*size,.38*size,.56,0x99dcec,.43*fine,BEAD)
-      if(g.px>1.35) g.hair(u,v,u+.26,v+.6,u+1.75*sin(9*x-p.phase),v+1.76,.10,pearl,.55*smooth(1.35,2.55,g.px))
+    // Insert each new basal body next to its original, then spread the
+    // pair into the two inherited arrays without changing their order.
+    for(let i=0;i<78;i+=renewal?1:2){
+      const origin=-.95+Math.floor(i/2)*.049-row*.001
+      const target=-.95+(i%39)*.049-row*.001
+      const x=mix(origin,(target+(i<39?-1:1))*.5,renewal)
+      const q=mix(origin,target,renewal), visible=i%2?renewal:1
+      const u=axial(x),v=ripple(x)+width(x)*(h+.054*sin(3.3*q+row*.3))
+      g.ellipse(u,v,.92*size,.38*size,.56,0x99dcec,.43*fine*visible,BEAD)
+      if(g.px>1.35) g.hair(u,v,u+.26*size,v+.6*size,u+1.75*size*sin(9*q-p.phase),v+1.76*size,
+        .10*size,pearl,.55*visible*smooth(1.35,2.55,g.px))
     }
   }
   g.section(-4*size)
+  if(bridge>.25){
+    const r=width(0),visible=smooth(.79,.89,split)*(1-smooth(.94,.99,split))
+    for(let i=-3;i<=3;i++){
+      const x=(i+.21*sin(i+t*6))*.25*bridge
+      g.dot(x,ripple(0)+.24*r*sin(i*4+t*5),r*(.12+.07*cos(i*5)),i%2?pearl:gold,.85*visible)
+    }
+  }
   for(const side of [1,-1]) {
     const opacity=side===1?1:duplication
     if(!opacity) continue
@@ -269,44 +331,57 @@ export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
       const h=rand()*TAU, radial=sqrt(rand()), q=h+flow*(1-.72*radial)
       const u=.961*radial*cos(q),x=pack(u), y=radial*sin(q)/sqrt(1-u*u)
       const r=(.31+rand()**3*2.47)*size
-      g.ellipse(length*x,ripple(x)+width(x)*y*.88,r,.77*r,rand()*3,
+      g.ellipse(axial(x),ripple(x)+width(x)*y*.88,r,.77*r,rand()*3,
         [0xd7ffff,0x9cceef,0x5e928c,0xffdb87,0x88adb0][i%5],(.32+.51*rand())*opacity*(i<101?1:fine),i%7===0?VACUOLE:BEAD)
     }
     const food=random(id*173)
     for(let i=0;i<9;i++){
       const angle=i*TAU/9+food()*.35+flow*.64
       const u=pack((.61+.14*food())*cos(angle)),v=(.48+.26*food())*sin(angle)
-      const x=length*u,y=ripple(u)+v*width(u)
+      const x=axial(u),y=ripple(u)+v*width(u)
       const r=(3.1+food()*4.4)*size*Math.min(1,width(u)/(19*size))
       g.dot(x,y,r,0xc9ebe8,.75*opacity,VACUOLE)
       g.ellipse(x-.13*r,y+.13*r,r*.61,r*.53,angle*2,[0x8da152,0xb4b873,0xa7c76c,0x739272][i%4],.77*opacity,CHLOROPLAST)
       granules(g,i,x,y,.71*r,.71*r,8,.27*r,[gold,0x8ea56d,pearl],.66*opacity)
     }
   }
-  g.section()
-  nuclei(g,split,size,fine)
+  const phase=seed*.18%1, delta=rear*.18%1-phase
   for(const s of [-1,1]){
-    const pulse=mix(seed*.18%1,rear*.18%1,s===1?0:swell)
+    const pulse=phase+(s===1?0:swell*(delta-Math.round(delta)))
     const outside=s*mix(.65,.825,swell)
-    contractileVacuole(g,outside*length,ripple(outside)+5.5*s*size,size,s,t,pulse,fine)
-    const inner=s*.175, grow=smooth(.22,.76,split)
-    if(grow) contractileVacuole(g,inner*length,ripple(inner)-5.5*s*size,size*grow,-s,t,pulse,fine)
-    // A new oral groove develops on the posterior half with the same polarity.
-    if(s===-1 && !duplication) continue
-    const visibility=s===-1?duplication:1
-    const start=s===1?length*.5*swell:-length*.5, scale=size*(.35+.65*visibility)
-    const x0=(u:number)=>start+scale*u
-    const y0=(u:number)=>u*scale+ripple(x0(50)/length)
-    g.loft([[x0(74),y0(-8),0],[x0(51),y0(-10),4*scale],[x0(32),y0(-11),6.3*scale],
-      [x0(14),y0(-7),5*scale],[x0(9),y0(-3),scale]],0x417d83,.78*visibility,FLESH)
+    contractileVacuole(g,axial(outside),ripple(outside)+5.5*s*size,size,s,t,pulse,fine)
+    const inner=s*mix(.085,.175,smooth(.42,.91,split)), grow=smooth(.35,.82,split)
+    if(grow) contractileVacuole(g,axial(inner),ripple(inner)-5.5*s*size,size*grow,-s,t,pulse,fine)
+  }
+  g.section()
+  nuclei(g,split,size,fine,seed,rear)
+  // The old groove moves with the anterior cortex. The new one extends
+  // from a short primordium and its rows of oral cilia mature in sequence.
+  g.section(9*size)
+  for(const s of [1,-1]){
+    const grow=s===1?1:smooth(.135,.62,split)
+    if(!grow) continue
+    const scale=size*grow
+    const groove=(u:number,d:number,r:number):Knot=>{
+      const q=mix(28,u,grow)/91
+      const x=s===1?mix(q,(1+q)*.5,swell):(q-1)*.5
+      return [axial(x),ripple(x)+d*scale,r*scale]
+    }
+    const lip=[groove(74,-8,0),groove(51,-10,4),groove(32,-11,6.3),groove(14,-7,5),groove(9,-3,1)]
+    g.loft(lip,0x417d83,.78*grow,FLESH)
+    g.loft(lip,ice,.45*grow,GLASS)
     for(let i=0;i<47;i++) {
-      const x=x0(14+i*1.22),y=y0(-8.1-Math.sin(i*.076)*4.55)
+      const mature=s===1?1:smooth(.18+i*.004,.43+i*.004,split)
+      if(!mature) continue
+      const [x,y]=groove(14+i*1.22,-8.1-sin(i*.076)*4.55,0)
       const phi=i*.53-p.phase*1.23, tip=sin(phi)
-      const height=(4.2+1.67*sin(i*.094)+.73*cos(phi))*scale
-      g.hair(x,y,x-scale*(1.5+cos(phi)),y+2*scale,x-scale*(2.4+tip*1.76),y+height,.38*scale,0xd6fff1,.68*visibility,.19,5)
-      g.ellipse(x,y,.56*scale,.34*scale,.1,0xbfe9dd,.56*visibility*fine)
+      const length=scale*mature, height=(4.2+1.67*sin(i*.094)+.73*cos(phi))*length
+      g.hair(x,y,x-length*(1.5+cos(phi)),y+2*length,x-length*(2.4+tip*1.76),y+height,
+        .38*scale,0xd6fff1,.68*mature,.19,5)
+      g.ellipse(x,y,.56*scale,.34*scale,.1,0xbfe9dd,.56*mature*fine)
     }
   }
   g.section(18*size)
-  g.loft(outline,0xbeeeff,.94,GLASS,3)
+  g.loft(outline,0xbeeeff,.94,GLASS,3,true)
+  g.material()
 }

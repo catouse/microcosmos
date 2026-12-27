@@ -1,6 +1,6 @@
 import { Mesh, DUST, BLOOM, VACUOLE, CHLOROPLAST, SHELL, type Knot } from './mesh.ts'
-import { type Animal, type World, type Position, type Pose, current, random, interpolate, pose,
-  clamp, mix, smooth, TAU, STEP, mouth, mealAge, lengths, point, strandY, footContacts, BED_END } from './sim.ts'
+import { type Animal, type Cell, type World, type Position, type Pose, type XY, current, random, interpolate, pose,
+  clamp, mix, smooth, TAU, STEP, mouth, feedingFlow, mealAge, lengths, point, strandY, footContacts, BED_END } from './sim.ts'
 import { type View } from './optics.ts'
 import { volvox, paramecium, alga, algaAngle, pearl, mint } from './plankton.ts'
 import { rotifer } from './rotifer.ts'
@@ -10,6 +10,17 @@ const {cos, sin} = Math
 export const speciesDraw = {volvox,paramecium,rotifer,daphnia,tardigrade}
 type Mote = Position & { r:number, phase:number, tone:number, kind:number, vx:number, vy:number, source?:Animal }
 const tints = [0x9de7db,0xffdf96,0xa2f5ff,0xc8ed8a,0xe4fff6,0x98c0a8]
+
+// Cancel inward motion relative to the moving cell in its own optical layer.
+function divert(d:Mote,c:Cell,water:XY,strength:number) {
+  if(Math.abs(c.z-d.z)>=c.size*1.6) return
+  const x=d.x-c.previous.x,y=d.y-c.previous.y,r2=x*x+y*y
+  if(!r2 || r2>=6.25*c.size*c.size) return
+  const incoming=(water.x-(c.x-c.previous.x)/STEP)*x+(water.y-(c.y-c.previous.y)/STEP)*y
+  const deflect=Math.min(0,incoming)/r2*(1-smooth(1,6.25,r2/(c.size*c.size)))*strength
+  water.x-=x*deflect
+  water.y-=y*deflect
+}
 
 function diatom(g: Mesh, r: number, phase:number) {
   const size=g.px*r
@@ -155,6 +166,7 @@ export class Field {
   }
   private inflow(a:Animal) {
     const theta=this.drift()*TAU, r=Math.sqrt(this.drift())
+    if(r<.56) return point(a,(223+114*r*cos(theta))*a.size,69*r*sin(theta)*a.size)
     return point(a.anchor,(169+127*r*cos(theta))*a.size,111*r*sin(theta)*a.size)
   }
   // Suspended fines pass through the filter and leave behind the last limb.
@@ -177,18 +189,7 @@ export class Field {
     water.x+=(at.x-d.x)/STEP*follow+(flowX*cos(a.a)-flowY*sin(a.a))*a.size
     water.y+=(at.y-d.y)/STEP*follow+(flowX*sin(a.a)+flowY*cos(a.a))*a.size
     d.z+=a.z-p.z
-    // Fines in the same optical layer split around the retained cell.
-    // Cancel inward velocity in the moving cell's frame, not the camera's.
-    const c=a.prey
-    if(c && a.comb!.bend>0 && Math.abs(c.z-d.z)<c.size*1.6) {
-      const x=d.x-c.previous.x,y=d.y-c.previous.y,r2=x*x+y*y
-      if(r2>0 && r2<6.25*c.size*c.size) {
-        const incoming=(water.x-(c.x-c.previous.x)/STEP)*x+(water.y-(c.y-c.previous.y)/STEP)*y
-        const deflect=Math.min(0,incoming)/r2*(1-smooth(1,6.25,r2/(c.size*c.size)))*smooth(0,1,a.comb!.bend)
-        water.x-=x*deflect
-        water.y-=y*deflect
-      }
-    }
+    if(a.prey && a.comb!.bend>0) divert(d,a.prey,water,smooth(0,1,a.comb!.bend))
     d.vx=water.x; d.vy=water.y
     d.x+=d.vx*STEP; d.y+=d.vy*STEP
   }
@@ -196,10 +197,9 @@ export class Field {
   // Passive tracers have no feedback into the ecology and never consume a resource.
   advect(w: World) {
     const water={x:0,y:0}
-    const pumps=[]
+    const pumps=[],flow={x:0,y:0}
     for(const a of w.animals) if(a.species==='rotifer' && a.contraction<.9) {
-      pumps.push({...mouth(a,a.size),s:a.size,u:cos(a.a),v:sin(a.a),
-        speed:(79+7*sin(a.phase))*a.size*(1-a.contraction)**2})
+      pumps.push({...mouth(a,a.size),s:a.size,u:cos(a.a),v:sin(a.a),a})
     }
     for(const d of this.motes) {
       if(d.source?.species==='daphnia') {
@@ -207,10 +207,10 @@ export class Field {
         this.branchialFlow(d,d.source,w.tick*STEP,water)
         continue
       }
-      // Suspended matter crosses the focal slab over 40–80 seconds. Reuse
-      // slots only beyond the two transparent boundaries, independently of zoom.
+      // Replenish the inlet from out of focus. Fines reaching the buccal
+      // groove leave through the far optical surface, not a dead spot at u=0.
       if(d.source) {
-        d.z+=STEP*(2+d.phase*.32)
+        d.z+=STEP*(6+d.phase*.81)
         if(d.z-d.source.z>80) {
           const p=this.inflow(d.source)
           d.x=p.x; d.y=p.y; d.z=p.z-80
@@ -225,15 +225,12 @@ export class Field {
         if(dx*dx+dy*dy>260*260*m.s*m.s || Math.abs(d.z-m.z)>88) continue
         const u=(dx*m.u+dy*m.v)/m.s, v=(dy*m.u-dx*m.v)/m.s
         if(u<=-5 || Math.abs(v)>136) continue
-        // Velocity is the rotated gradient of a stream function. Inflow on
-        // axis splits around the two discs and returns along the outer edges.
-        const q=clamp((u+5)/41), f=q*q*(3-2*q), df=6*q*(1-q)/41
-        const du=(u-35)/(115*115), dv=v/(53*53)
-        const gain=m.speed*Math.exp(-(u-35)*du-v*dv-((d.z-m.z)/61)**2)
-        const pull=-gain*f*(1-2*v*dv)
-        const spin=gain*v*(df-2*du*f)
-        water.x+=m.u*pull-m.v*spin
-        water.y+=m.v*pull+m.u*spin
+        feedingFlow(m.a,u,v,d.z-m.z,flow)
+        water.x+=(m.u*flow.x-m.v*flow.y)*m.s
+        water.y+=(m.v*flow.x+m.u*flow.y)*m.s
+        if(m.a.prey && !m.a.swallowed) divert(d,m.a.prey,water,1)
+        if(d.source===m.a && u<13 && Math.abs(v)<19)
+          d.z+=STEP*96*(1-smooth(0,13,u))*(1-smooth(9,19,Math.abs(v)))
       }
       if(!water.x && !water.y && !d.vx && !d.vy) continue
       const response=d.kind===1?.19:d.kind===2?.11:d.r>1.5?.66:1
@@ -300,7 +297,10 @@ export class Field {
         }
       }
     }
-    const order = w.animals.filter(a=>visible(a.x,a.y,lengths[a.species]*a.size*.89))
+    // At high magnification a captured cell may still be in view when
+    // its owner is outside the frame.
+    const order = w.animals.filter(a=>visible(a.x,a.y,lengths[a.species]*a.size*.89) ||
+      (a.prey && visible(a.prey.x,a.prey.y,a.prey.size*3)))
       .sort((a,b)=>a.id===tracking ? 1 : b.id===tracking ? -1 : a.z-b.z)
     const drawCell=(c: World['cells'][number], a?: Animal)=>{
       const pos=interpolate(c.previous,c,alpha)
@@ -323,7 +323,7 @@ export class Field {
       const opacity = Math.max(.21,1-z*.29)
       g.transform(p.x,p.y,p.a,a.size,p.z-v.focus,opacity)
       speciesDraw[a.species](g,a,p,t,alpha)
-      if(a.prey && a.swallowed<.19) {
+      if(a.prey && a.species==='daphnia' && a.swallowed<.19) {
         drawCell(a.prey,a)
         if(a.comb && (a.comb.bend>0 || a.comb.previous>0)) {
           g.transform(p.x,p.y,p.a,a.size,p.z-v.focus,opacity)

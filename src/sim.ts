@@ -39,6 +39,7 @@ export interface Animal extends Pose {
   division: number
   fissions: number
   pattern?: number
+  textureX?: number
   daughter: Animal | null
   age: number
   meals: number
@@ -47,13 +48,14 @@ export interface Animal extends Pose {
   filtering: number
   comb?: {previous:number,bend:number,speed:number}
   swallowed: number
-  entry: XY
+  entry: XY & {angle?:number}
   rest: number
 }
 export interface Cell extends Position {
   id: number
   previous: Position & {roll?:number}
   roll?: number
+  spin?: number
   size: number
   owner: number
   arrival: number
@@ -198,8 +200,23 @@ function consume(w: World, animal: Animal, c: Cell) {
   record(w, animal.species === 'rotifer' ? 'digest' : 'graze', animal.id, c.id)
 }
 
+// One flow field in mouth coordinates. The two return currents are the
+// derivatives of a stream function whose inlet widens upstream. Only the
+// narrow band between them continues into the ciliated buccal groove.
+export function feedingFlow(p:Pose,u:number,v:number,z:number,out:XY) {
+  const q=clamp((u+5)/41), gate=q*q*(3-2*q), slope=6*q*(1-q)/41
+  const width=42+.27*u, side=(v/width)**2, axial=(u-35)/(145*145)
+  const stroke=Math.cos(p.phase-.024*u)
+  const gain=(59+5.8*stroke)*(1-p.contraction)**2*Math.exp(-(u-35)*axial-side-(z/61)**2)
+  const inlet=(1-smooth(16,43,u))*smooth(-5,1,u)*Math.exp(-((v/15)**2))
+  out.x=-gain*(gate*(1-2*side)+.56*(1-gate)*inlet)
+  const converge=.024*smooth(.10,.31,side)*smooth(27,73,u)
+  out.y=gain*v*(slope+2*gate*(.27*side/width-axial)-.066*inlet-converge)
+  return out
+}
+
 // Entering the collection cone is reversible. Only contact commits the cell to the gut.
-function filter(w: World, animal: Animal, t: number) {
+function filter(w: World, animal: Animal) {
   const a = animal, s = a.size, m = mouth(a, s)
   const cs = Math.cos(a.a), sn = Math.sin(a.a)
   current(w, m.x, m.y, water)
@@ -231,36 +248,47 @@ function filter(w: World, animal: Animal, t: number) {
   if (!a.swallowed) {
     current(w, prey.x, prey.y, water)
     const dx = m.x - prey.x, dy = m.y - prey.y, d = Math.hypot(dx, dy)
-    if (d > 244 * s || Math.hypot(water.x, water.y) > 82) {
+    const u=-(cs*dx+sn*dy)/s,v=(sn*dx-cs*dy)/s
+    if (d > 244 * s || u<=-5 || Math.abs(v)>136 || Math.hypot(water.x, water.y) > 82) {
       record(w, 'interrupted', a.id, prey.id)
       prey.owner = 0
       a.prey = null
       a.rest = 1.9
       return
     }
-    const speed = s * (29 + 30 * (1 - smooth(0, 160, d)) + 5 * Math.cos(t * 8))
-    const swirl = Math.sin(t * 2.15 + prey.id) * Math.min(25, d * .42)
-    const k = STEP / Math.max(1, d)
-    prey.x += (dx * speed - dy * swirl) * k + water.x * STEP
-    prey.y += (dy * speed + dx * swirl) * k + water.y * STEP
+    const flow=feedingFlow(a,u,v,prey.z-m.z,{x:0,y:0})
+    // A retained cell rolls in the shear and follows the moving lips. The
+    // shorter oral cilia sweep it inward while fines escape on either side.
+    const guide=1-smooth(13,57,u)
+    const before=mouth(a.previous,s)
+    const draw=flow.x
+    const sweep=mix(flow.y,-v*4.9+4.8*Math.sin(a.phase),guide)
+    prey.vx=water.x+(cs*draw-sn*sweep)*s+(m.x-before.x)*guide/STEP
+    prey.vy=water.y+(sn*draw+cs*sweep)*s+(m.y-before.y)*guide/STEP
+    prey.x+=prey.vx*STEP
+    prey.y+=prey.vy*STEP
+    prey.spin=v*flow.x*.0011+guide*(-2.6+.68*Math.sin(a.phase))
+    prey.roll=(prey.roll??0)+STEP*prey.spin
     prey.z = mix(prey.z, m.z, .055)
     if (Math.sqrt(distance2(prey, m)) <= Math.max(4, prey.size * .82)) {
       // Preserve the actual surface contact point as the lips draw the whole cell in.
       const ex = (prey.x - m.x) / s, ey = (prey.y - m.y) / s
       a.entry.x = cs*ex + sn*ey
       a.entry.y = cs*ey - sn*ex
+      a.entry.angle = a.a
       a.swallowed = STEP
       record(w, 'contact', a.id, prey.id)
     }
   } else {
     a.swallowed += STEP
-    const u = a.swallowed
+    const u = a.swallowed-STEP
     const enter = 1-smooth(0, .34, u)
     const x = 111 + a.entry.x*enter - 46 * smooth(0, .82, u) - 88 * smooth(1.53, 3.4, u)
+      - 36*u*enter
     const y = a.entry.y*enter + (Math.sin(u * 4) * 1.8 + Math.sin(u * 22) * 1.1) * smooth(0, .5, u)
     const p = point(a, x * s * (1 - a.contraction * .49), y * s)
     prey.x = p.x; prey.y = p.y; prey.z = p.z
-    if (u > 3.5) {
+    if (a.swallowed > 3.5) {
       consume(w, a, prey)
       a.prey = null
       a.swallowed = 0
@@ -385,6 +413,7 @@ function strain(w:World,a:Animal,t:number) {
   if(age>=0 && age<1.36) {
     // As the cell rolls off the loaded setae the orange eyespot rotates
     // with it. The freed cell keeps its orientation on interruption.
+    cell.spin=undefined
     cell.roll=(-.17*flex.bend+.59*lift)*(1-smooth(.71,1.32,age))
   }
   cell.x=mix(cell.x+water.x*STEP,q.x,grip)
@@ -513,8 +542,8 @@ function move(w: World, a: Animal, t: number) {
     const length = 143 * (1 - .49 * a.contraction) * s
     a.x = toe.x + Math.cos(a.a) * length
     a.y = toe.y + Math.sin(a.a) * length
-    a.phase += STEP * 18.4 * (1 - a.contraction)
-    filter(w, a, t)
+    a.phase += STEP * (44.5+1.5*wave) * (1 - a.contraction)
+    filter(w, a)
     return
   }
   if (a.species === 'tardigrade') {
@@ -560,7 +589,12 @@ function move(w: World, a: Animal, t: number) {
         // daughter initially coasts while the front one swims clear.
         const daughter = addAnimal(w, 'paramecium', offset.x, offset.y, a.z, a.a, a.size * .78)
         daughter.pattern=rearPattern(a)
-        daughter.phase=daughter.previous.phase=a.phase
+        const origin=a.textureX??0
+        daughter.textureX=origin-71*a.size
+        a.textureX=origin+71*a.size
+        daughter.phase=a.phase
+        daughter.previous.phase=p.phase
+        daughter.previous.a=p.a
         daughter.vx=-Math.cos(a.a)*49*a.size
         daughter.vy=-Math.sin(a.a)*49*a.size
         // Both interpolation origins inherit the prior lobes, not the old centroid.
@@ -617,7 +651,13 @@ function drift(w: World, c: Cell, t: number) {
   p.x = c.x; p.y = c.y; p.z = c.z
   if(c.roll!==undefined) {
     p.roll=c.roll
-    if(!c.owner) c.roll*=.89
+    if(!c.owner) {
+      // A released cell loses angular velocity, not the angle it has turned.
+      if(c.spin!==undefined) {
+        c.spin*=.74
+        c.roll+=c.spin*STEP
+      } else c.roll*=.89
+    }
   }
   c.age += STEP
   if (c.owner) return

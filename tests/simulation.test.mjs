@@ -45,6 +45,25 @@ test('a jet breaks collection before contact, without moving the toe or consumin
   assert.ok(a.contraction < .1 && a.meals === 1)
 })
 
+test('a released alga coasts out of the feeding current without unwinding its accumulated turn',()=>{
+  const w=createWorld(),a=w.animals[0]
+  run(w,219)
+  const cell=a.prey, angle=cell.roll
+  assert.ok(angle< -1)
+  stir(w,cell.x,cell.y,171,206,108)
+  step(w)
+  assert.equal(cell.owner,0)
+  let last=cell.roll, speed=0
+  for(let i=0;i<16;i++){
+    step(w)
+    const delta=last-cell.roll
+    assert.ok(delta>=0 && delta<.08 && (!i || delta<=speed))
+    speed=delta
+    last=cell.roll
+  }
+  assert.ok(last<angle && speed<.001)
+})
+
 test('after contact, the swallowed cell cannot be lost or claimed again', () => {
   const w = createWorld()
   run(w, 244)
@@ -56,6 +75,29 @@ test('after contact, the swallowed cell cannot be lost or claimed again', () => 
   run(w, 210)
   assert.equal(a.meals, 1)
   assert.ok(!w.cells.includes(prey))
+})
+
+test('capture turns the same alga into the buccal groove and carries it through the lips without stopping',()=>{
+  const w=createWorld(), a=w.animals[0]
+  step(w)
+  const c=a.prey, sample=()=>{
+    const m=mouth(a,a.size),x=c.x-m.x,y=c.y-m.y
+    return {u:x*Math.cos(a.a)+y*Math.sin(a.a),v:y*Math.cos(a.a)-x*Math.sin(a.a)}
+  }
+  run(w,188)
+  let last=sample(),roll=c.roll??0,turn=0
+  for(let i=190;i<=246;i++){
+    step(w)
+    const p=sample()
+    assert.equal(c,a.prey)
+    if(p.u<14) assert.ok(Math.abs(p.v)<c.size*.37,[i,p.v].join(' '))
+    if(i>=226 && i<=235) assert.ok(last.u-p.u>.22 && last.u-p.u<1.6,[i,p.u,last.u].join(' '))
+    assert.ok(Math.abs((c.roll??0)-roll)<.17)
+    turn+=Math.abs((c.roll??0)-roll)
+    last=p;roll=c.roll??0
+  }
+  assert.ok(turn>.45)
+  assert.ok(last.u<0)
 })
 
 test('local currents affect drifting colonies, swimmers and crawling animals differently', () => {
