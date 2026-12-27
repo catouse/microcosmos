@@ -28,7 +28,7 @@ function observe(species,offset=0,seed=26,alpha=.375) {
     }
     return {scene:structuredClone(state),seed:random.state,motes:field.snapshot(),view:{...camera.view}}
   }
-  return {w,camera,play,run,frame,alpha}
+  return {w,field,camera,play,run,frame,alpha}
 }
 
 test('a manual inspection returns to the same damped shot without losing a paused selection',()=>{
@@ -369,6 +369,35 @@ test('a 0.25× loop reaches the exact contact step despite fractional millisecon
   assert.equal(fraction,0)
   assert.equal(p.elapsed(fraction),153*STEP)
   assert.ok(w.events.some(e=>e.kind==='strain' && e.tick===w.tick))
+})
+
+test('short loops preserve the exact in-point without repeated simulation or accumulating trim points',()=>{
+  const {play,field,run,frame,camera,alpha}=observe('daphnia',1)
+  run(139)
+  const initial=frame()
+  play.openLoop({start:139,end:145,rail:play.end,speed:.5,automatic:false})
+  play.prepare(Infinity)
+  const count=play.recent.size
+  let steps=0
+  const advect=field.advect.bind(field)
+  field.advect=w=>{steps++;advect(w)}
+  for(let i=0;i<40;i++){
+    play.move(alpha+5)
+    assert.equal(play.move(alpha+1),alpha)
+    camera.update(STEP,alpha)
+  }
+  assert.equal(steps,40*5)
+  assert.deepEqual(frame(),initial)
+  for(let start=160;start>90;start--){
+    play.select(start,200)
+    play.seek(start)
+    assert.ok(play.recent.size<=count)
+  }
+  play.clearLoop()
+  assert.equal(play.recent.size,count-1)
+  play.seek(139)
+  camera.update(STEP,alpha)
+  assert.deepEqual(frame(),initial)
 })
 
 test('rotating the screen reprojects the entire lens path, including the preview and loop entrance',()=>{

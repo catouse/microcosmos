@@ -34,7 +34,7 @@ button svg, svg.lucide { width:20px; height:20px; stroke-width:1.65; flex-shrink
 #annotationTargets button:is([aria-pressed=true],:focus-visible) {
   outline:1.5px solid var(--accent); outline-offset:1px; box-shadow:0 0 0 3px #03150e66;
 }
-#lens { touch-action:none; -webkit-touch-callout:none; background:#071b15 var(--leaf,none) center 45% / cover; }
+#lens { touch-action:none; -webkit-touch-callout:none; background:#071b15 center 45% / cover; }
 .shade {
   pointer-events:none;
   background: linear-gradient(0deg, rgba(1,12,9,.86) 0%,rgba(2,15,9,.34) 14%,transparent 30%,transparent 82%,rgba(0,11,9,.37) 100%);
@@ -178,7 +178,7 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
   transition: transform .25s, border-color .25s;
 }
 .sample canvas { width:100%; height:100%; border-radius:inherit; }
-.sample.bead { background:var(--leaf,none) 49.85% 42.4%/349% auto; }
+.sample.bead { background-position:49.85% 42.4%; background-size:349% auto; }
 .sample::after { content:""; position:absolute; inset:-5px; border-radius:50%; border:1.8px solid transparent; pointer-events:none; }
 #subjects button[aria-pressed=true] { color:var(--accent); font-weight:500; }
 #subjects button[aria-pressed=true] .sample::after { border-color:var(--accent); }

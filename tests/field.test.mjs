@@ -1,11 +1,71 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createWorld, step, mouth, point, pose, stir, STEP } from '../src/sim.ts'
-import { Field } from '../src/field.ts'
+import { createWorld, divisionSample, step, mouth, point, pose, stir, STEP } from '../src/sim.ts'
+import { Field, speciesDraw } from '../src/field.ts'
 import { Mesh, FLOATS, CHLOROPLAST } from '../src/mesh.ts'
 import { focalPlane } from '../src/optics.ts'
 import { Camera, scaleAtOne } from '../src/camera.ts'
 import { volvox } from '../src/plankton.ts'
+
+test('calm checkpoints share only immobile grains and wake every grain on a disturbance',()=>{
+  const w=createWorld(26),f=new Field(w)
+  const tick=()=>{step(w);f.advect(w)}
+  tick()
+  const anchor=f.snapshot(),at=f.motes.map(({x,y,z,vx,vy})=>[x,y,z,vx,vy])
+  assert.ok(anchor.motion.length<f.motes.length*5*.4)
+  for(let i=0;i<20;i++) tick()
+  assert.equal(f.snapshot().calm,anchor.calm)
+  const i=f.motes.findIndex((d,i)=>!d.source && !anchor.calm.active.includes(i))
+  const d=f.motes[i]
+  stir(w,d.x,d.y,210,0,100)
+  tick()
+  assert.equal(f.snapshot().calm,undefined)
+  assert.ok(d.x>at[i][0])
+  for(let j=0;j<150;j++) tick()
+  assert.notEqual(f.snapshot().calm,anchor.calm)
+  f.restore(w,anchor)
+  assert.deepEqual(f.motes.map(({x,y,z,vx,vy})=>[x,y,z,vx,vy]),at)
+  assert.deepEqual(f.snapshot(),anchor)
+})
+
+test('skipping resting grains matches scanning the full field as rotifers retract and recover',()=>{
+  const w=createWorld(52),fast=new Field(w),full=new Field(w)
+  const jets=[34,92,246]
+  for(let i=0;i<440;i++) {
+    if(jets.includes(i)) {
+      const p=mouth(w.animals[0],1)
+      stir(w,p.x,p.y,-255,211,210)
+    }
+    step(w)
+    fast.advect(w)
+    // A zero-strength wake forces the reference to visit every grain.
+    w.wakes.push({x:0,y:0,vx:0,vy:0,radius:52,birth:w.tick})
+    full.advect(w)
+    w.wakes.pop()
+    if(i%73===0 || i===439) assert.deepEqual(fast.motes,full.motes)
+  }
+})
+
+test('adaptive sampling preserves the simulation and can return to a pixel-identical mesh',()=>{
+  const w=createWorld(26),f=new Field(w),c=new Camera(),full=new Mesh(),adaptive=new Mesh()
+  for(let i=0;i<90;i++){step(w);f.advect(w)}
+  const before=f.snapshot(),state=JSON.stringify(w)
+  c.resize(360,780)
+  const draw=(g,load)=>f.render(g,w,c.view,89.5*STEP,.5,0,load)
+  for(const zoom of [1.3,2.5,4,6.7,11,30,77,400]) {
+    c.zoomTo(zoom,undefined,undefined,true)
+    draw(full,0)
+    draw(adaptive,1)
+    if(zoom<=4) assert.ok(adaptive.vertices<full.vertices*.61)
+    assert.ok(adaptive.vertices>0)
+    draw(adaptive,0)
+    assert.equal(full.vertices,adaptive.vertices)
+    assert.deepEqual(full.colors.subarray(0,full.vertices*FLOATS),adaptive.colors.subarray(0,adaptive.vertices*FLOATS))
+    assert.deepEqual(full.indices.subarray(0,full.count),adaptive.indices.subarray(0,adaptive.count))
+  }
+  assert.deepEqual(f.snapshot(),before)
+  assert.equal(JSON.stringify(w),state)
+})
 
 test('a dive scans from the near layer without replacing the specimen at low power',()=>{
   const w=createWorld(),f=new Field(w),g=new Mesh()
@@ -30,11 +90,41 @@ test('a dive scans from the near layer without replacing the specimen at low pow
   assert.equal(w.tick,0)
 })
 
-test('a filament gains subdivisions with scale, keeping its root, tip and depth curve',()=>{
+test('a tight rendering budget preserves close-up strokes, contact curves and body sections',()=>{
+  const w=createWorld(26),g=new Mesh()
+  const curves=(a,budget,tick)=>{
+    const out=[]
+    g.reset(4,70,undefined,budget)
+    g.loft=points=>out.push(points)
+    g.ellipse=()=>{}
+    g.hair=(x,y,u,v,tx,ty,r,color,opacity,end,segments,depth)=>{
+      // Exclude the chloroplast lamellae inside the rotating cells.
+      if(a.species!=='volvox' || color===0xbcf8d2) out.push([x,y,u,v,tx,ty,r,depth])
+    }
+    const p=pose(a,.6),t=(tick-.4)*STEP
+    if(a.species==='volvox') volvox(g,a,p,t)
+    else speciesDraw[a.species](g,a,p,t,.6)
+    return out
+  }
+  for(const tick of [156,225,300]) {
+    while(w.tick<tick) step(w)
+    for(const a of w.animals.slice(0,5)) {
+      const full=curves(a,0,tick)
+      assert.ok(full.length>40,a.species)
+      assert.deepEqual(curves(a,1,tick),full,a.species)
+    }
+  }
+  const {world,subject}=divisionSample(26)
+  for(let i=0;i<420;i++) step(world)
+  assert.ok(subject.division>.5)
+  assert.deepEqual(curves(subject,1,world.tick),curves(subject,0,world.tick))
+})
+
+for(const relief of [0,1]) test('a filament retains its endpoints and depth curve at load '+relief,()=>{
   const g=new Mesh()
   let previous=0
   for(const scale of [.08,.25,.45,1,3,8,26]) {
-    g.reset(scale)
+    g.reset(scale,1,undefined,relief)
     g.hair(0,0,5,4,12,0,.35,0xffffff,1,.2,16,[0,6,2])
     const n=g.vertices/2-1
     assert.ok(n>previous)
@@ -49,7 +139,7 @@ test('a filament gains subdivisions with scale, keeping its root, tip and depth 
       p.forEach((x,j)=>assert.ok(Math.abs(x-at[j])<1e-5))
       if(!i) continue
       const last=sample(i-1),mid=expected((i-.5)/n)
-      p.forEach((x,j)=>assert.ok(Math.abs((x+last[j])*.5-mid[j])*scale<.091))
+      p.forEach((x,j)=>assert.ok(Math.abs((x+last[j])*.5-mid[j])*scale<(relief?.221:.091)))
     }
   }
 })

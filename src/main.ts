@@ -6,6 +6,7 @@ import {createWorld, clamp, clawTarget, divisionSample, lengths, pose, RADIUS, s
 import {WaterStroke, dragThreshold} from './flow.ts'
 import {Camera, fieldScale, MAX_ZOOM, toWorld} from './camera.ts'
 import {focalPlane, microscope} from './optics.ts'
+import {drawingScale, FrameQuality} from './quality.ts'
 import {Field, speciesDraw} from './field.ts'
 import {Playback, Recording} from './playback.ts'
 import {clipLink, observations, openClip, readClip} from './clip.ts'
@@ -57,7 +58,8 @@ const timeline=bindTimeline(()=>paused,jump)
 const stroke=new WaterStroke()
 let adjustMode: 'light'|'focus'|null = null
 let noticeTimer=0
-let frameQuality=1
+const quality=new FrameQuality()
+let frameQuality=1,frameCost=0
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)')
 
 function notify(text:string) {
@@ -69,7 +71,7 @@ function notify(text:string) {
 }
 
 function drawingSize() {
-  const ratio=Math.min(window.devicePixelRatio || 1,2.25,Math.sqrt(2640000/v.width/v.height))*frameQuality
+  const ratio=drawingScale(v.width,v.height,window.devicePixelRatio,frameQuality)
   const width=Math.round(v.width*ratio),height=Math.round(v.height*ratio)
   if(canvas.width!==width) canvas.width=width
   if(canvas.height!==height) canvas.height=height
@@ -236,21 +238,21 @@ function updateUI() {
   if(zoom.getAttribute('aria-valuetext')!==zoomText) zoom.setAttribute('aria-valuetext',zoomText)
   $('#indicator').style.bottom=100*log+'%'
   updateText($('#zoomText'),zoomText)
-  button('minus').disabled=camera.target.zoom<1.0001
-  button('plus').disabled=camera.target.zoom>=MAX_ZOOM-.001
+  button('minus').toggleAttribute('disabled',camera.target.zoom<1.0001)
+  button('plus').toggleAttribute('disabled',camera.target.zoom>=MAX_ZOOM-.001)
   updateText($('#distance'),scale.label)
   $('#scaleBar').style.width=scale.width+'px'
-  $('#dive').hidden=!!follow || !surface || v.zoom>1.08
-  $('#modes').hidden=v.zoom<1.74 && !playback
+  $('#dive').toggleAttribute('hidden',!!follow || !surface || v.zoom>1.08)
+  $('#modes').toggleAttribute('hidden',v.zoom<1.74 && !playback)
   if(playback) {
-    button('previous').disabled=!playback.canBack
+    button('previous').toggleAttribute('disabled',!playback.canBack)
     if(paused) updateText($('#timecode'),playback.elapsed(alpha).toFixed(3)+' s')
   }
   if (key!==lastSelected) {
     for(const b of subjects) b.setAttribute('aria-pressed',String(b.dataset.key===key))
     lastSelected=key
   }
-  detail.hidden=!follow || !!camera.flight && !camera.flight.same
+  detail.toggleAttribute('hidden',!follow || !!camera.flight && !camera.flight.same)
   if(follow && !detail.hidden) {
     const [name,latin]=labels[follow.species]
     updateText($('#detail h2'),name)
@@ -261,9 +263,9 @@ function updateUI() {
     updateText($('#closeup span'),camera.inspecting?'恢复跟拍':repeat?'重看分裂':observations[follow.species][1])
     const active=String(camera.closeup)
     if(closeup.ariaPressed!==active) closeup.ariaPressed=active
-    button('resume').hidden=!live
-    button('feed').hidden=follow.species!=='rotifer' && follow.species!=='daphnia'
-    button('feed').disabled=paused || !!world.feedRequested || world.tick-(follow.lastFeed??-Infinity)<3*60
+    button('resume').toggleAttribute('hidden',!live)
+    button('feed').toggleAttribute('hidden',follow.species!=='rotifer' && follow.species!=='daphnia')
+    button('feed').toggleAttribute('disabled',paused || !!world.feedRequested || world.tick-(follow.lastFeed??-Infinity)<3*60)
   }
 }
 
@@ -440,6 +442,8 @@ async function saveClip(format:Format) {
   progress(0)
   loading.hidden=false
   try {
+    // A short-lived rendering budget must not lower the saved resolution.
+    if(frameQuality!==1) { frameQuality=1; drawingSize() }
     const blob=await encodeSelection(format,p,canvas,draw,job.signal,progress,options)
     job.signal.throwIfAborted()
     const link=document.createElement('a')
@@ -458,7 +462,8 @@ async function saveClip(format:Format) {
     loading.onclick=null
     app.inert=false
     app.classList.remove('exporting')
-    last=frames=0
+    last=0
+    frameQuality=paused?1:quality.scale
     sizes()
   }
 }
@@ -809,50 +814,26 @@ function controls() {
     const shared=/^#(clip|preset)=/
     if(shared.test(location.hash) || shared.test(new URL(e.oldURL).hash)) location.reload()
   })
-  document.addEventListener('visibilitychange',()=>{cancelPointers();last=frames=0;dirty=true})
   pointerInput()
 }
 
-function draw(w:World,f:Field,lens:Camera,phase:number) {
+function draw(w:World,f:Field,lens:Camera,phase:number,relief=0) {
   const time=Math.max(0,w.tick-1+phase)*STEP
-  f.render(display.mesh,w,lens.view,time,phase,lens.follow?.id||0)
+  f.render(display.mesh,w,lens.view,time,phase,lens.follow?.id||0,relief)
   display.render(lens.view,w,time)
 }
 
-let frames=0, windowStart=0
-// Resize only before painting. Changing the backing store after a draw
-// clears that frame and shouldn't trigger a replay of the camera path.
-function adaptResolution(now:number,freeze:boolean) {
-  let next=frameQuality
-  if(freeze) {
-    frames=0
-    if(paused) next=1
-  } else {
-    if(!frames) windowStart=now
-    if(++frames<36) return
-    const mean=(now-windowStart)/(frames-1)
-    if(mean>27) next=Math.max(.71,frameQuality-.12)
-    else if(frames<110) return
-    else if(mean<18) next=Math.min(1,frameQuality+.08)
-    frames=0
-  }
-  if(next!==frameQuality) {
-    frameQuality=next
-    drawingSize()
-  }
-}
+let frameId=0,refine=false
 function frame(now:number) {
-  if(exporting) {
-    requestAnimationFrame(frame)
-    return
-  }
+  frameId=requestAnimationFrame(frame)
+  if(exporting) return
   const start=performance.now()
   if(live && !camera.follow) restore()
   flushPinch()
-  const dt=last ? clamp((now-last)/1000,0,.16) : 0
+  const elapsed=last?now-last:0
+  const dt=clamp(elapsed/1000,0,.16)
   last=now
   const freeze=paused || editor.dragging || help.open || linkDialog.open
-  adaptResolution(now,freeze)
   if(freeze) stroke.clear()
   else {
     const speed=playback?.speed??1
@@ -875,10 +856,17 @@ function frame(now:number) {
   const t=camera.target
   const moving=camera.flight || (!camera.closeup &&
     Math.abs(v.x-t.x)+Math.abs(v.y-t.y)+Math.abs(v.zoom-t.zoom)+(!camera.follow?Math.abs(v.focus-camera.focusGoal):0)>.0002)
-  const redraw=!freeze || moving || dirty
+  const update=!freeze || moving || dirty
+  const redraw=update || refine
   if(redraw) {
-    camera.update(dt,alpha,freeze)
-    draw(world,field,camera,alpha)
+    // The final sharp pass of a paused gesture must reuse the exact lens,
+    // including the subpixel remainder of a damped wheel or slider move.
+    if(update) camera.update(dt,alpha,freeze)
+    const relief=quality.sample(freeze && (!paused || camera.closeup)?0:elapsed,frameCost,v.zoom,freeze)
+    // Resize just before painting, without resetting the camera or timeline.
+    const scale=paused?1:quality.scale
+    if(scale!==frameQuality) {frameQuality=scale;drawingSize()}
+    draw(world,field,camera,alpha,relief)
     updateUI()
     previewAnnotations()
     if(!tooltip.hidden && hit(hoverX,hoverY)!==hovered) {
@@ -886,6 +874,7 @@ function frame(now:number) {
       canvas.style.cursor=paused||panMode?'grab':'default'
     }
     dirty=false
+    refine=freeze && relief>0
   } else if(notesDirty) previewAnnotations()
   if(playback) {
     const count=playback.moments.length
@@ -896,7 +885,7 @@ function frame(now:number) {
     }
     if(redraw || count!==playback.moments.length) timeline.draw(alpha)
   }
-  requestAnimationFrame(frame)
+  frameCost=performance.now()-start
 }
 
 async function loadClip() {
@@ -959,7 +948,9 @@ function loadPreset() {
 async function start() {
   controls()
   const image=$<HTMLImageElement>('#lotus')
-  $('#app').style.setProperty('--leaf',`url("${image.src}")`)
+  // The standalone build embeds a large data URL. Parse it once on the
+  // two surfaces, outside the thumbnail's animated border style.
+  canvas.style.backgroundImage=$('.sample.bead').style.backgroundImage=`url("${image.src}")`
   await image.decode()
   display=microscope(canvas,image)
   portraits()
@@ -967,13 +958,34 @@ async function start() {
   // Interpolation starts at the previous pose. Prepare the first pair before
   // a deep link records frame zero, so the first single step visibly moves.
   advance()
-  canvas.addEventListener('webglcontextlost',e=>{ e.preventDefault();exporting?.abort() })
-  canvas.addEventListener('webglcontextrestored',()=>{display=microscope(canvas,image);dirty=true})
+  let lost=false,ready=false
+  // Visibility and context events can arrive in either order. Resume a
+  // single clock only when both the page and the optical planes are ready.
+  function syncClock() {
+    cancelAnimationFrame(frameId)
+    cancelPointers()
+    last=0
+    dirty=true
+    if(ready && !document.hidden && !lost) frameId=requestAnimationFrame(frame)
+  }
+  document.addEventListener('visibilitychange',syncClock)
+  canvas.addEventListener('webglcontextlost',e=>{
+    e.preventDefault()
+    lost=true
+    exporting?.abort()
+    syncClock()
+  })
+  canvas.addEventListener('webglcontextrestored',()=>{
+    display=microscope(canvas,image)
+    lost=false
+    syncClock()
+  })
   const entry=params.get('view')
   const shared=location.hash.startsWith('#clip=') && await loadClip()
   if(!shared && entry) choose(entry)
   if(location.hash.startsWith('#preset=')) loadPreset()
-  requestAnimationFrame(frame)
+  ready=true
+  syncClock()
 }
 start().catch(error=>{
   console.error(error)

@@ -24,7 +24,7 @@ function divert(d:Mote,c:Cell,water:XY,strength:number) {
 
 function diatom(g: Mesh, r: number, phase:number) {
   const size=g.px*r
-  const ribs=smooth(1.9,5.8,size), pores=smooth(9,21,size)
+  const ribs=smooth(1.9,5.8,size)*g.detail, pores=smooth(9,21,size)
   if(phase<1.7) {
     // Radial silica valves. Rows of pores resolve only in the near field.
     const a=r*1.58,b=a*(.73+.22*cos(phase*4))
@@ -64,7 +64,7 @@ function diatom(g: Mesh, r: number, phase:number) {
 function strand(g: Mesh, t: number, n: number, seed: number,feet?:ReturnType<typeof footContacts>) {
   const f = (x:number) => strandY(x,seed,t,feet)
   const r0= 10.4+sin(seed)*2
-  const fine=smooth(1.27,4.6,g.px)
+  const fine=smooth(1.27,4.6,g.px),resolved=g.detail
   if(fine) {
     // A thin, continuous mucilage sheath joins the individual cells.
     const sheath:Knot[]=[]
@@ -94,16 +94,16 @@ function strand(g: Mesh, t: number, n: number, seed: number,feet?:ReturnType<typ
       }
       g.ellipse(x,y,1.77,r*.92,phi,0xe7efb4,.82*fine,VACUOLE)
     }
-    if(g.px*r > 3) {
+    if(g.px*r > 3 && resolved) {
       for(let j=0;j<12;j++) {
         const q=x-2.1-j*3.2
         const phi=j*(.56+.05*cos(i*2))+i*6.72+seed
         const b=f(q)+r*.61*cos(phi)
         const tilt=.94*sin(phi)
-        g.ellipse(q,b,3.25,1.59,tilt,0xc4df3d,.6+.23*sin(phi),CHLOROPLAST)
+        g.ellipse(q,b,3.25,1.59,tilt,0xc4df3d,(.6+.23*sin(phi))*resolved,CHLOROPLAST)
         if(j%3===1) {
-          g.ellipse(q,b,1.31,1.15,tilt,0xa5bc32,.89)
-          g.dot(q,b,1.81,mint,.84,VACUOLE)
+          g.ellipse(q,b,1.31,1.15,tilt,0xa5bc32,.89*resolved)
+          g.dot(q,b,1.81,mint,.84*resolved,VACUOLE)
         }
         if(j<11 && g.px*r>8) {
           const v=phi+.56+.05*cos(i*2)
@@ -112,7 +112,7 @@ function strand(g: Mesh, t: number, n: number, seed: number,feet?:ReturnType<typ
         }
       }
       const slope=(f(x+1)-f(x-1))*.5
-      g.hair(x-1-slope*r,y+r*.84,x+1.25,y,x-1+slope*r,y-r*.84,.57,pearl,.78,.7)
+      g.hair(x-1-slope*r,y+r*.84,x+1.25,y,x-1+slope*r,y-r*.84,.57,pearl,.78*resolved,.7)
     }
   }
 }
@@ -120,6 +120,7 @@ function strand(g: Mesh, t: number, n: number, seed: number,feet?:ReturnType<typ
 export class Field {
   motes: Mote[] = []
   private drift:ReturnType<typeof random>
+  private calm?:{active:number[],rest:Float64Array}
   constructor(w: World) {
     const rand=random(w.seed*317)
     this.drift=random(w.seed*4781)
@@ -146,22 +147,51 @@ export class Field {
       }
     }
   }
-  // Only position and velocity change. Keep the thousands of immutable
-  // grain sizes, colours and phases in the field, not in every rewind point.
+  // With no jets or wakes only the filter tracers and grains within reach
+  // of a crown can start moving. Even fully extended, the mouth is at
+  // most (143 + 111) body units from the fixed toe. Keep the full suction
+  // radius around that arc and let grains still coasting run to rest.
+  private stillWater(w:World) {
+    const pumps=w.animals.filter(a=>a.species==='rotifer').map(a=>({
+      ...point(a.anchor,-143*a.size,0),range2:((143+111+260)*a.size)**2
+    }))
+    const active:number[]=[],rest=new Float64Array(this.motes.length*3)
+    for(let j=0;j<this.motes.length;j++) {
+      const d=this.motes[j]
+      if(d.source || d.vx || d.vy || pumps.some(m=>Math.abs(d.z-m.z)<=88 &&
+          (d.x-m.x)**2+(d.y-m.y)**2<=m.range2)) active.push(j)
+      else {
+        rest[j*3]=d.x; rest[j*3+1]=d.y; rest[j*3+2]=d.z
+      }
+    }
+    return {active,rest}
+  }
+  // Adjacent rewind points share the immutable resting positions. A new
+  // current invalidates the live lookup, never a previous checkpoint.
   snapshot() {
-    const motion=new Float64Array(this.motes.length*5)
+    const active=this.calm?.active
+    const count=(active??this.motes).length
+    const motion=new Float64Array(count*5)
     let i=0
-    for(const d of this.motes) {
+    for(let j=0;j<count;j++) {
+      const d=this.motes[active?active[j]:j]
       motion[i++]=d.x; motion[i++]=d.y; motion[i++]=d.z
       motion[i++]=d.vx; motion[i++]=d.vy
     }
-    return {motion,seed:this.drift.state}
+    return {motion,seed:this.drift.state,calm:this.calm}
   }
-  restore(w:World,{motion,seed}:ReturnType<Field['snapshot']>) {
+  restore(w:World,{motion,seed,calm}:ReturnType<Field['snapshot']>) {
     this.drift.state=seed
+    this.calm=calm
     const sources=new Map(w.animals.map(a=>[a.id,a]))
     let i=0
-    for(const d of this.motes) {
+    for(let j=0;j<this.motes.length;j++) {
+      const d=this.motes[j]
+      if(calm && calm.active[i/5]!==j) {
+        d.x=calm.rest[j*3]; d.y=calm.rest[j*3+1]; d.z=calm.rest[j*3+2]
+        d.vx=d.vy=0
+        continue
+      }
       d.x=motion[i++]; d.y=motion[i++]; d.z=motion[i++]
       d.vx=motion[i++]; d.vy=motion[i++]
       if(d.source) d.source=sources.get(d.source.id)
@@ -199,12 +229,17 @@ export class Field {
 
   // Passive tracers have no feedback into the ecology and never consume a resource.
   advect(w: World) {
+    if(w.eddies.length || w.wakes.length) this.calm=undefined
+    else this.calm??=this.stillWater(w)
+    const active=this.calm?.active
     const water={x:0,y:0}
     const pumps=[],flow={x:0,y:0}
     for(const a of w.animals) if(a.species==='rotifer' && a.contraction<.9) {
       pumps.push({...mouth(a,a.size),s:a.size,u:cos(a.a),v:sin(a.a),a})
     }
-    for(const d of this.motes) {
+    const count=(active??this.motes).length
+    for(let j=0;j<count;j++) {
+      const d=this.motes[active?active[j]:j]
       if(d.source?.species==='daphnia') {
         current(w,d.x,d.y,water)
         this.branchialFlow(d,d.source,w.tick*STEP,water)
@@ -243,16 +278,23 @@ export class Field {
     }
   }
 
-  render(g: Mesh, w: World, v: View, t: number, alpha: number, tracking: number) {
-    g.reset(v.scale,v.zoom,v)
-    if(v.zoom===1) return
+  render(g: Mesh, w: World, v: View, t: number, alpha: number, tracking: number, relief=0) {
+    g.reset(v.scale,v.zoom,v,relief)
+    // Before the cap transmits even one colour step, keep the leaf alone.
+    if(v.zoom<1.016) return
     const focus=focalPlane(v)
     const wide = v.width*.5/v.scale, tall = v.height*Math.max(v.axis,1-v.axis)/v.scale
     const visible = (x:number,y:number,r:number) => Math.abs(x-v.x)<wide+r && Math.abs(y-v.y)<tall+r
     const dpr = 1/v.scale
     const ct=cos(t*.3),st=sin(t*.21)
+    const fines=relief?smooth(.2*relief,.78*relief,v.scale):1
     for (const d of this.motes) {
       if(!visible(d.x,d.y,d.r*3+22)) continue
+      // Preserve flow streaks, diatoms and feeding tracers. At low power
+      // resolve the bigger specks first, at their original optical depths.
+      const streak=d.kind===0 && (d.vx!==0 || d.vy!==0)
+      const weight=fines<1 && !d.kind && !streak?mix(1.35*smooth(.62,1.14,d.r),1,fines):1
+      if(!weight) continue
       const b=sin(d.phase+ct)
       const tracer=d.kind>=4
       const x=d.x-d.vx*(1-alpha)*STEP+(tracer ? .43*sin(d.phase+t*2.6) : 10*b+5*sin(d.phase*3+st+t*.3))
@@ -264,8 +306,7 @@ export class Field {
         const u=dx*cos(a.a)+dy*sin(a.a),q=dy*cos(a.a)-dx*sin(a.a)
         c*=smooth(-152,-117,u)*(1-smooth(83,116,u))*smooth(-193,-148,q)*(1-smooth(-46,-15,q))
       }
-      const streak=d.kind===0 && (d.vx!==0 || d.vy!==0)
-      g.transform(x,y,tracer || streak?Math.atan2(d.vy,d.vx):d.kind===0?0:d.phase+t*.072+b*.2,1,d.z-focus,c)
+      g.transform(x,y,tracer || streak?Math.atan2(d.vy,d.vx):d.kind===0?0:d.phase+t*.072+b*.2,1,d.z-focus,c*weight)
       if (d.kind===1) diatom(g,d.r,d.phase)
       else if(d.kind===2) {
         g.dot(0,0,d.r,d.tone,.20,DUST)

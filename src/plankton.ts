@@ -5,14 +5,16 @@ const {sin,cos,sqrt} = Math
 export const pearl = 0xd8fff7, amber = 0xffc66f, gold = 0xf4d493, ice = 0x96dbea, mint = 0xcaff93
 export function granules(g: Mesh, seed: number, x: number, y: number, rx: number, ry: number,
   count: number, r: number, palette: number[], opacity = .66) {
+  const detail=g.detail
+  if(!detail || !g.inView(x,y,rx+ry+2*r)) return
   const rand = random(seed)
-  const n = Math.ceil(count * Math.min(1, g.px * r * .51))
+  const n = Math.ceil(count * Math.min(1, g.px * r * .51)*detail)
   for(let i=0;i<n;i++){
     const t = rand() * TAU, f = sqrt(rand())
     const a = x + rx * cos(t) * f, b = y + ry * sin(t) * f
     const s = (.22 + rand()**1.6) * r
     const c = palette[Math.floor(rand()*palette.length)]
-    g.ellipse(a,b,s,s*(.56+.45*rand()),rand()*TAU,c,(.45+rand()*.55)*opacity,i%6===0?VACUOLE:BEAD)
+    g.ellipse(a,b,s,s*(.56+.45*rand()),rand()*TAU,c,(.45+rand()*.55)*opacity*detail,i%6===0?VACUOLE:BEAD)
   }
 }
 
@@ -68,6 +70,14 @@ function lattice(count:number) {
 }
 const somatic=lattice(652),juvenile=lattice(64)
 const greens=[0x82cd3c,0x4bcc67,0xb7ec4c,0x55bd76,0x9fdd37]
+// The cup turns with the cell. Only its projection changes, not the
+// spacing of the lamellae or the starch granules between them.
+const lamellae=somatic.map((_,i)=>Array.from({length:7},(_,index)=>{
+  const j=index-3,slot=j*.194+.027*sin(i*5+j)
+  const h=i*2.39+j*.9,l=.58+.105*cos(i+j*7)
+  return {j,slot,f:.76-.045*j*j+.063*cos(7*i+j),bend:.26+.16*sin(i*7)-slot*.29,
+    h,u:l*cos(h),v:l*sin(h),size:.102+.052*cos(i*7-j*4)}
+}))
 
 // Sweep obliquely towards the posterior pole. The base leads the distal
 // bend on recovery. The two quadratic arcs meet with a common tangent.
@@ -102,13 +112,15 @@ function colony(g:Mesh,x:number,y:number,z:number,r:number,phase:number,t:number
   const sites=main?somatic:juvenile
   const cr=r/sqrt(sites.length)*(main?1.23:1.33)
   const size=g.px*r
-  const sparse=smooth(main?6:2,main?13:4,size)
-  const fill=smooth(main?19:5,main?57:18,size)
+  const resolved=size*(.58+.42*g.detail)
+  const sparse=smooth(main?6:2,main?13:4,resolved)
+  const fill=smooth(main?19:5,main?57:18,resolved)
+  const cells=main?1:Math.max(g.detail,smooth(.84,2.25,size))
   const normals:Position[]=[]
   // Cells overlap in projection at the rim. Keep their occlusion order
   // continuous when one crosses from the rear hemisphere to the front.
   const order:number[]=[]
-  for(let i=0;i<sites.length;i+=fill?1:sparse?3:9){
+  for(let i=0;cells && i<sites.length;i+=fill?1:sparse?3:9){
     const s=sites[i],n=normals[i]=rotate(s.k,s.y,s.z)
     if(!visible || visible(x+n.x*r,y+n.y*r,main?14:cr*3.5)) order.push(i)
   }
@@ -131,7 +143,7 @@ function colony(g:Mesh,x:number,y:number,z:number,r:number,phase:number,t:number
       const radius=cellRadius*site.radius
       g.material(17*i-px,1,31*i%139-py)
       const blur=g.section(pz)
-      const alpha=(i%3?fill:i%9?sparse:1)*(.84+.13*n.z)*(1-.8*smooth(.32,2,blur))
+      const alpha=cells*(i%3?fill:i%9?sparse:1)*(.84+.13*n.z)*(1-.8*smooth(.32,2,blur))
       const fine=detail*alpha*(1-smooth(.45,1.65,blur))
       if(fine>.01){
         for(const index of site.links){
@@ -154,18 +166,13 @@ function colony(g:Mesh,x:number,y:number,z:number,r:number,phase:number,t:number
         const mx=m.x*radius,my=m.y*radius,mz=m.z*radius
         const ax=a.x*radius,ay=a.y*radius,az=a.z*radius
         g.ellipse(px,py,radius*1.08,radius*bend*1.12,angle,0xd9ffba,.8*fine,VACUOLE)
-        const high=smooth(8,23,g.px*radius)*fine
+        const high=smooth(8,23,g.px*radius)*fine*g.resolve((10+5*blur)/radius)
         if(high>.01){
-          // Lamellae fan around the pyrenoid. Starch granules occupy
-          // fixed positions in the cup instead of crossing it as it turns.
-          for(let j=-3;j<=3;j++){
-            const slot=j*.194+.027*sin(i*5+j),f=.76-.045*j*j+.063*cos(7*i+j)
+          for(const {j,slot,f,bend,h,u,v,size} of lamellae[i]){
             const sx=px+ax*slot,sy=py+ay*slot,sz=pz+az*slot
-            const bend=.26+.16*sin(i*7)-slot*.29
             g.hair(sx-mx*f,sy-my*f,sx-ax*bend,sy-ay*bend,sx+mx*f,sy+my*f,
               radius*.03,j%2?0xb8ef5f:0x27572a,.61*high,.21,3,[sz-mz*f,sz-az*bend,sz+mz*f])
-            const h=i*2.39+j*.9,l=.58+.105*cos(i+j*7)
-            const u=l*cos(h),v=l*sin(h),b=radius*(.102+.052*cos(i*7-j*4))
+            const b=radius*size
             g.section(pz+u*mz+v*az)
             g.ellipse(px+u*mx+v*ax,py+u*my+v*ay,b*1.26,b*.8,h+angle,
               j%3?0x50852c:0xdbed69,.78*high)
@@ -225,7 +232,8 @@ function nuclei(g:Mesh,split:number,size:number,fine:number,seed:number,rear:num
   }
   const envelope=(side:number)=>{
     const shell:Knot[]=[]
-    for(let i=0;i<=40;i++) {
+    const stride=g.detail || split?1:4
+    for(let i=0;i<=40;i+=stride) {
       const u=-cos(Math.PI*i/40)
       // More sections near the constriction, without duplicating the neck.
       shell.push(section(side?u:u*Math.abs(u),side))
@@ -276,14 +284,15 @@ function nuclei(g:Mesh,split:number,size:number,fine:number,seed:number,rear:num
 function contractileVacuole(g:Mesh,x:number,y:number,size:number,side:number,time:number,phase:number,fine:number){
   const fill=(time*.31+phase+(side+1)*.22+1)%1
   const k=.25+.75*smooth(0,.89,fill)*(1-smooth(.89,1,fill))
-  for(let i=0;i<8;i++) {
+  const resolved=g.detail,canals=g.resolve(.25)
+  for(let i=0;canals && i<8;i+=resolved?1:2) {
     const theta=i*TAU/8+.36*side+.097*sin(i*11.49+side),dx=cos(theta)*size,dy=sin(theta)*size
     const reach=16+1.4*sin(i*2.74)
     const fullness=(1.68-1.08*k+.09*cos(time*5+i))*size
     const canal:Knot[]=[[x+dx*2,y+dy*2,.5*size],[x+dx*8,y+dy*8,fullness],
       [x+dx*13-dy*1.8,y+dy*13+dx*1.8,.83*size],[x+dx*reach,y+dy*reach,.07*size]]
     if(fine) g.loft(canal,0x649a9c,.53*fine,FLESH,3)
-    g.loft(canal,ice,.89,GLASS,3)
+    g.loft(canal,ice,.89*(i%2?resolved:canals),GLASS,3)
     g.hair(x+dx*3,y+dy*3,x+dx*9-dy*.74,y+dy*9+dx*.74,x+dx*13-dy*1.8,y+dy*13+dx*1.8,
       .22*size,pearl,.77*fine,.35)
     g.ellipse(x+dx*9,y+dy*9,2.51*size,fullness,theta,0xd5ffef,.77*fine,VACUOLE)
@@ -332,19 +341,19 @@ export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
     const neck=waist*(1-smooth(0,.072,Math.abs(x)))*(1.84-1.72*smooth(.93,1,split))
     return sqrt(mix(91*body*body,142*half*half,waist)/length+neck*neck)
   }
-  const outline:Knot[]=[]
-  for(let i=0;i<=64;i++){
+  const outline:Knot[]=[],resolved=g.detail
+  for(let i=0;i<=64;i+=resolved || split?1:4){
     const x=(i<32?-1:1)*(.5+.5*cos(TAU*i/64))
     if(i===32 && bridge>.25) {
       for(const f of [-1,-.58,0,.58,1])
         outline.push([f*bridge,ripple(0),width(0)*(1-.38*smooth(.795,.94,split)*(1-f*f))])
     } else outline.push([axial(x),ripple(x),width(x)])
   }
-  const fine=smooth(.48,1.02,g.px)
-  const density=smooth(.17,.32,g.px)
+  const fine=smooth(.48,1.02,g.px)*resolved,inner=g.resolve(.24)
+  const density=smooth(.17,.32,g.px)*resolved
   const coat=(side:number,strength:number)=>{
     if(!strength) return
-    for(let i=0;i<cilia.length;i+=fine?1:density?2:4){
+    for(let i=0;i<cilia.length;i+=fine?1:density?2:inner?4:8){
       const {c,ny,delay,length}=cilia[i],sy=ny>0?1:-1
       const x=side?(c+side)*.5:c, x0=axial(x,side || Math.sign(x)), y0=ripple(x)+sy*width(x)
       const phi=delay-p.phase*1.38,k=length*size
@@ -353,7 +362,7 @@ export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
       const swing=(3.2*sin(phi+.44*sin(phi))-2.8*sy)*size
       const brush=size*(4+1.14*sin(phi))
       const fade=side?smooth(.035,.17,1+c*side):mix(tips,1,smooth(.035,.17,1+c*newborn))
-      const coverage=i%2?fine:i%4?density:2-density
+      const coverage=i%2?fine:i%4?density:(2-density)*(i%8?inner:2-inner)
       g.hair(x0,y0,x0+nx/l*brush+tx*sin(phi+1.6)*2*size,y0+ny/l*brush+ty*sin(phi+1.6)*2*size,
         x0+nx/l*k+tx*swing,y0+ny/l*k+ty*swing,.35*size,0xbaf7ed,.74*strength*fade*coverage,.18,5)
     }
@@ -394,7 +403,7 @@ export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
     const pack=(x:number)=>side===1?mix(x,(1+x)*.5,swell):(x-1)*.5
     // Both lobes retain their own internal texture and circulating vacuoles
     // after separation. Flow is measured in the local coordinates of each.
-    for(let i=0;i<(fine?416:101);i++){
+    for(let i=0;i<(fine?416:101*resolved);i++){
       const h=rand()*TAU, radial=sqrt(rand()), q=h+flow*(1-.72*radial)
       const u=.961*radial*cos(q),x=pack(u), y=radial*sin(q)/sqrt(1-u*u)
       const r=(.31+rand()**3*2.47)*size
@@ -402,7 +411,7 @@ export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
         [0xd7ffff,0x9cceef,0x5e928c,0xffdb87,0x88adb0][i%5],(.32+.51*rand())*opacity*(i<101?1:fine),i%7===0?VACUOLE:BEAD)
     }
     const food=random(id*173)
-    for(let i=0;i<9;i++){
+    for(let i=0;i<9*inner;i++){
       const angle=i*TAU/9+food()*.35+flow*.64
       const u=pack((.61+.14*food())*cos(angle)),v=(.48+.26*food())*sin(angle)
       const x=axial(u),y=ripple(u)+v*width(u)
@@ -437,7 +446,7 @@ export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
     const lip=[groove(74,-8,0),groove(51,-10,4),groove(32,-11,6.3),groove(14,-7,5),groove(9,-3,1)]
     g.loft(lip,0x417d83,.78*grow,FLESH)
     g.loft(lip,ice,.45*grow,GLASS)
-    for(let i=0;i<47;i++) {
+    for(let i=0;i<47;i+=resolved?1:inner?3:6) {
       const mature=s===1?1:smooth(.18+i*.004,.43+i*.004,split)
       if(!mature) continue
       const [x,y]=groove(14+i*1.22,-8.1-sin(i*.076)*4.55,0)

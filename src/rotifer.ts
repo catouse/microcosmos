@@ -18,7 +18,7 @@ function corona(g: Mesh, side: number, p: Pose, k: number, food:ReturnType<typeo
   const ext = 1 - p.contraction*.96, phase = p.phase
   const x = 110*k - (1-ext)*8, y = side*(12+15*ext+pressure*3.4)
   const rx = 10.8*ext, ry = 13+7.8*ext
-  const density=smooth(.27,.93,g.px)
+  const resolved=g.detail,bands=g.resolve(.24),density=smooth(.27,.93,g.px)*resolved
   const ring=roots[side>0?1:0]
   // The two metachronal waves travel in opposite directions on fixed roots.
   // The far row passes behind the translucent disc.
@@ -28,7 +28,7 @@ function corona(g: Mesh, side: number, p: Pose, k: number, food:ReturnType<typeo
       g.ellipse(x,y,rx*1.16,ry*1.01,.16*side,0xb3dcbd,.76,BEAD)
       g.ellipse(x+1,y,rx*.89,ry*.90,.16*side,0x365959,.80,PIGMENT)
       g.ellipse(x+2,y,rx*.89,ry*.92,.16*side,0xeeffe0,.93,VACUOLE)
-      for(let j=0;j<22;j++){
+      for(let j=0;j<22;j+=resolved?1:bands?2:4){
         const u = j*.089- .936, b = Math.sqrt(1-u*u)
         const f=cos(j*.77-phase*side)*ext
         g.hair(x-b*rx*.7,y+u*ry*.84,x+rx*.23+f,y+u*ry*.69+f*.91,
@@ -39,13 +39,13 @@ function corona(g: Mesh, side: number, p: Pose, k: number, food:ReturnType<typeo
         g.ellipse(x+rx*.25,y+2.42*side,rx*.31,ry*.59,.09*side,0xb4ebd5,.67,VACUOLE)
       }
     }
-    for(let i=0;i<ring.length;i+=density?1:2) {
+    for(let i=0;i<ring.length;i+=density?1:resolved?2:bands?4:8) {
       const {theta,h,v,inner,delay,length,radius}=ring[i]
       if ((h>0)!==!!pass) continue
       const wave=phase+delay
       const beat=sin(wave+.31*sin(wave)), fold=.5-.5*cos(wave)
       const tx = x + rx * h - v*side*2.1, ty = y+ry*v
-      const weight = (1-.54*inner)*(i%2?density:1)*ext
+      const weight = (1-.54*inner)*(i%2?density:i%4?resolved:(2-resolved)*(i%8?bands:2-bands))*ext
       // A relatively straight effective stroke, followed by a bent recovery
       // with tip lag. Keep both half-shafts the same length in projection.
       const half=length*ext*(.84+.16*h)
@@ -84,12 +84,12 @@ function corona(g: Mesh, side: number, p: Pose, k: number, food:ReturnType<typeo
   const strip=[lip(0),lip(.25),lip(.5),lip(.75),lip(1)]
   g.loft(strip,0xc2ebbb,.65*ext,FLESH)
   g.loft(strip,0xecffe2,.85*ext,GLASS)
-  for(let i=0;i<30;i++) {
+  for(let i=0;i<30;i+=resolved?1:bands?3:6) {
     const f=i/29,wave=phase-f*10.4+.13*side
     const [tx,ty]=lip(f),bend=sin(wave)
     const reach=(3.7+1.1*cos(wave))*(1-.37*pressure)*ext
     g.hair(tx,ty,tx-1.98*ext,ty-side*reach*.43,tx-(3.7+1.95*bend)*ext,ty-side*reach,
-      .26,0xf5ffd6,.71*ext,.16,5)
+      .26,0xf5ffd6,.71*ext*(i%3?resolved:i%6?bands:1),.16,5)
     if(g.px>1) g.dot(tx,ty,.4,0xf2eac4,.73*ext)
   }
 }
@@ -232,17 +232,19 @@ export function rotifer(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
     g.dot(82*k-.8,11*s+.71,.60,0xffcc83,.68)
     for(let i=0;i<7;i++) g.hair(72*k,(13+i*1.37)*s,85*k,(22+i*.8)*s,103*k,(16+i*1.1)*s,.46,0xddf6d6,.58,.4,6)
   }
-  for(let i=0;i<(g.px>.68 ? 360:86);i++){
+  const grains=(g.px>.68?360:86)*g.detail
+  for(let i=0;i<grains;i++){
     const q=body[4+Math.floor(rand()*(body.length-6))]
     const x=q[0]+(rand()-.5)*9*k, y=(rand()*2-1)*q[2]*.91
     g.dot(x,y,.24+rand()**2*1.74,[pearl,0xfddea4,0x95cfc7,0xa6ae6c][i%4],.23+.58*rand())
   }
   g.section(18)
   g.loft(body,0xe3e7c8,.93,GLASS,5)
-  for(const index of [2,5,8,10,14,16,18]) {
+  const rings=g.resolve(.23)
+  if(rings) for(const index of [2,5,8,10,14,16,18]) {
     const [x,y,r] = body[index]
-    g.hair(x,y-r,x+7*k,y,x,y+r,1.25,0xcedcc2,.86,.41,10)
-    g.hair(x+2*k,y-r*.95,x+10*k,y,x+2*k,y+r*.95,.61,0x344936,.82,.45,10)
+    g.hair(x,y-r,x+7*k,y,x,y+r,1.25,0xcedcc2,.86*rings,.41,10)
+    g.hair(x+2*k,y-r*.95,x+10*k,y,x+2*k,y+r*.95,.61,0x344936,.82*rings,.45,10)
   }
   g.section(3)
   for(const s of [-1,1]) corona(g,s,p,k,food)

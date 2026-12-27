@@ -29,9 +29,16 @@ export class Mesh {
   clearRange = 8
   gain = .013
   private scale = 1
+  private relief = 0
   private bounds?: {x:number,y:number,w:number,h:number}
   // Screen-space size of one local unit in pixels.
   px = 1
+  // Fade subordinate structures before omitting them. A nearby contact
+  // keeps its full geometry even at the smallest drawing resolution.
+  get detail() { return this.resolve(.48) }
+  resolve(scale:number) {
+    return this.relief?smooth(scale*this.relief,2*scale*this.relief,this.px):1
+  }
   // Optical sections are distances from the current focal plane in micrometres.
   defocus(distance: number) {
     return clamp((Math.abs(distance)-this.clearRange)*this.gain,0,2)
@@ -41,11 +48,12 @@ export class Mesh {
     this.face=offset<0 ? -1 : 1
     return this.defocus(this.depth)
   }
-  reset(scale: number, zoom = 1, view?:View) {
+  reset(scale: number, zoom = 1, view?:View, relief=0) {
     this.gain = .013+.022*smooth(7,95,zoom)+.061*smooth(96,350,zoom)
     this.clearRange = 8-6.6*smooth(15,185,zoom)
     this.vertices = this.count = 0
     this.scale = scale
+    this.relief = relief
     // Below 3.12× the curved cap displaces objects according to their depth.
     // Beyond it, leave room for the widest out-of-focus filament in all passes.
     this.bounds=view && zoom>=3.12 ? {
@@ -178,7 +186,8 @@ export class Mesh {
     // Include the depth curve of a beating flagellum, even seen end on.
     const bend=Math.max(Math.abs(x-2*bx+ex),Math.abs(y-2*by+ey),
       heights?Math.abs(heights[0]-2*heights[1]+heights[2]):0)
-    n=Math.min(n,Math.max(this.px<.5?1:2,Math.ceil(Math.sqrt(bend*this.px/.36))))
+    const tolerance=.36+.52*this.relief
+    n=Math.min(n,Math.max(this.px<.5?1:2,Math.ceil(Math.sqrt(bend*this.px/tolerance))))
     if(this.vertices+2*(n+1)>this.capacity) this.grow(2*(n+1))
     const depth=this.depth
     for (let i=0; i<=n; i++) {
@@ -193,8 +202,24 @@ export class Mesh {
   // Catmull-Rom centreline interpolates both radius and position.
   loft(points: Knot[], rgb: number, alpha: number, mode = GLASS, detail = 4, axial = false) {
     const last = points.length-1
+    if(this.bounds && this.px>1.5 && !this.inView(points[0][0],points[0][1],points[0][2])) {
+      // At high power whole organs can lie outside the frame. In each
+      // axis the two negative Catmull-Rom weights total at most 1/8 in
+      // magnitude, so include that overshoot and the widest swept radius.
+      let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,r=0
+      for(const q of points) {
+        const x=this.cos*q[0]-this.sin*q[1],y=this.sin*q[0]+this.cos*q[1]
+        left=Math.min(left,x);right=Math.max(right,x)
+        bottom=Math.min(bottom,y);top=Math.max(top,y)
+        r=Math.max(r,q[2])
+      }
+      const b=this.bounds,margin=Math.max(.68/this.px,r*1.125)
+      if(Math.abs(this.cx-b.x+(left+right)*.5*this.unit)>b.w+((right-left)*.625+margin)*this.unit ||
+        Math.abs(this.cy-b.y+(bottom+top)*.5*this.unit)>b.h+((top-bottom)*.625+margin)*this.unit) return
+    }
     if (this.px > 4) detail = Math.min(detail*3,Math.ceil(detail*Math.sqrt(this.px/4)))
-    if (this.px < .65) {
+    if(this.px<.48*this.relief) detail=Math.min(detail,this.px<.16*this.relief?1:2)
+    else if (this.px < .65) {
       let bend=0, radius=0
       for(let i=1;i<last;i++) {
         const a=points[i-1],b=points[i],c=points[i+1]

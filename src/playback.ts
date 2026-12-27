@@ -162,7 +162,7 @@ export class Playback {
       if(cue) this.moments.push(cue)
       this.prepared=frame
     }
-    if(frame%checkpointSteps===0 && !this.recent.has(frame))
+    if((frame%checkpointSteps===0 || frame===this.loop?.start) && !this.recent.has(frame))
       this.recent.set(frame,capture(scene))
   }
 
@@ -178,7 +178,11 @@ export class Playback {
   }
 
   private anchor(target:number) {
-    return Math.floor(Math.min(target,this.prepared)/checkpointSteps)*checkpointSteps
+    const at=Math.floor(Math.min(target,this.prepared)/checkpointSteps)*checkpointSteps
+    // Retain one extra checkpoint at the active in-point. A very short
+    // loop must not have to simulate up to 19 invisible steps on every wrap.
+    const start=this.loop?.start
+    return start!==undefined && start>at && start<=target && this.recent.has(start)?start:at
   }
 
   // Sample one pass of [start, end) on a private copy. Neither cancelling
@@ -265,6 +269,8 @@ export class Playback {
     this.rate=rates.indexOf(speed)
     this.autoSlow=automatic
     this.seek(start)
+    // Shared clips arrive at the in-point before the selection is known.
+    if(start%checkpointSteps && !this.recent.has(start)) this.recent.set(start,capture(this.live))
   }
   seek(frame:number) {
     const target=clamp(Math.round(frame),this.start,this.end)
@@ -281,6 +287,11 @@ export class Playback {
     this.seek(this.position-1)
   }
 
+  private setLoop(next:Segment|null) {
+    if(this.loop && this.loop.start!==next?.start && this.loop.start%checkpointSteps)
+      this.recent.delete(this.loop.start)
+    this.loop=next
+  }
   select(start:number,end:number) {
     start=clamp(Math.round(start),this.start,this.end-1)
     end=clamp(Math.round(end),start+1,this.end)
@@ -288,10 +299,10 @@ export class Playback {
       this.rate=1
       this.autoSlow=true
     }
-    this.loop={start,end}
+    this.setLoop({start,end})
   }
   clearLoop() {
-    this.loop=null
+    this.setLoop(null)
     if(this.autoSlow) this.rate=0
     this.autoSlow=false
   }
@@ -318,7 +329,7 @@ export class Playback {
     return alpha
   }
   replay() {
-    this.loop=null
+    this.setLoop(null)
     this.autoSlow=false
     this.forwardPaths.clear()
     if(this.start) {
