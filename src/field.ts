@@ -10,6 +10,8 @@ const {cos, sin} = Math
 export const speciesDraw = {volvox,paramecium,rotifer,daphnia,tardigrade}
 type Mote = Position & { r:number, phase:number, tone:number, kind:number, vx:number, vy:number, source?:Animal }
 const tints = [0x9de7db,0xffdf96,0xa2f5ff,0xc8ed8a,0xe4fff6,0x98c0a8]
+const freeGrains=4650
+const reach=260,flank=136
 
 // Cancel inward motion relative to the moving cell in its own optical layer.
 function divert(d:Mote,c:Cell,water:XY,strength:number) {
@@ -25,12 +27,13 @@ function divert(d:Mote,c:Cell,water:XY,strength:number) {
 function diatom(g: Mesh, r: number, phase:number) {
   const size=g.px*r
   const ribs=smooth(1.9,5.8,size)*g.detail, pores=smooth(9,21,size)
+  const interior=g.resolve(1.28/r)
   if(phase<1.7) {
     // Radial silica valves. Rows of pores resolve only in the near field.
     const a=r*1.58,b=a*(.73+.22*cos(phase*4))
     g.ellipse(0,0,a,b,0,0xd7912d,.68,CHLOROPLAST)
     g.ellipse(0,0,a*1.06,b*1.06,0,0xffedba,.95,VACUOLE)
-    g.ellipse(0,0,a*.76,b*.76,0,0xffe58e,.78,VACUOLE)
+    if(interior) g.ellipse(0,0,a*.76,b*.76,0,0xffe58e,.78*interior,VACUOLE)
     if(!ribs) return
     for(let j=0;j<28;j++) {
       const phi=j*TAU/28,x=a*cos(phi),y=b*sin(phi)
@@ -44,9 +47,9 @@ function diatom(g: Mesh, r: number, phase:number) {
   const a=r*(2.49+.53*sin(phase*4.5))
   const b=r*(.82+.19*cos(phase*6))
   g.ellipse(0,0,a,b,0,0xd78f29,.65,CHLOROPLAST)
-  for(const sign of [-1,1]) {
-    g.ellipse(0,b*.42*sign,a*.76,b*.32,.022*sign,0xa27526,.84,CHLOROPLAST)
-    g.ellipse(a*.58*sign,0,b*.24,b*.29,.3,0xffe69e,.92)
+  if(interior) for(const sign of [-1,1]) {
+    g.ellipse(0,b*.42*sign,a*.76,b*.32,.022*sign,0xa27526,.84*interior,CHLOROPLAST)
+    g.ellipse(a*.58*sign,0,b*.24,b*.29,.3,0xffe69e,.92*interior)
   }
   g.ellipse(0,0,a*1.06,b*1.13,0,0xffeab3,.94,VACUOLE)
   if(!ribs) return
@@ -77,7 +80,7 @@ function strand(g: Mesh, t: number, n: number, seed: number,feet?:ReturnType<typ
     if(!g.inView(x-20,ym,52)) continue
     const y=f(x), r=r0+.55*sin(seed+i*2.44)
     const x2=x-40,y2=f(x2)
-    const knots:Knot[]=g.px*r<2.1?[[x,y,r*.9],[x-20,ym,r],[x2,y2,r*.9]]:
+    const knots:Knot[]=g.px*r<2.1*(2-resolved)?[[x,y,r*.9],[x-20,ym,r],[x2,y2,r*.9]]:
       [[x,y,r*.9],[x-4,f(x-4),r*.99],[x-10,f(x-10),r],
       [x-20,ym,r*.98],[x2+10,f(x2+10),r],[x2+4,f(x2+4),r*.99],[x2,y2,r*.9]]
     g.loft(knots,0x87c55c,.91,SHELL,2)
@@ -119,17 +122,21 @@ function strand(g: Mesh, t: number, n: number, seed: number,feet?:ReturnType<typ
 
 export class Field {
   motes: Mote[] = []
+  private phases=new Float64Array(freeGrains*4)
   private drift:ReturnType<typeof random>
   private calm?:{active:number[],rest:Float64Array}
   constructor(w: World) {
     const rand=random(w.seed*317)
     this.drift=random(w.seed*4781)
-    for (let i=0;i<4650;i++){
+    for (let i=0;i<freeGrains;i++){
       const a=rand()*TAU,r=Math.sqrt(rand())*(i<276?301:i<1370?845:2068)
       const kind = i%29===0?1:i%31===0?2:i%8===0?3:0
       this.motes.push({ x:cos(a)*r, y:sin(a)*r, z:rand()*390-195, phase:rand()*TAU,
         r:kind===1?3.1+rand()*6.3:kind===2?7+rand()*37:.31+rand()**3*2.67,
         tone:tints[i%tints.length],kind,vx:0,vy:0 })
+      const p=this.motes[i].phase
+      this.phases[i*4]=sin(p); this.phases[i*4+1]=cos(p)
+      this.phases[i*4+2]=sin(3*p); this.phases[i*4+3]=cos(3*p)
     }
     // Small detritus in the water column around each attached rotifer.
     for(const a of w.animals) if(a.species==='rotifer') {
@@ -147,14 +154,19 @@ export class Field {
       }
     }
   }
-  // With no jets or wakes only the filter tracers and grains within reach
-  // of a crown can start moving. Even fully extended, the mouth is at
-  // most (143 + 111) body units from the fixed toe. Keep the full suction
-  // radius around that arc and let grains still coasting run to rest.
+  // In the crown's frame the inlet lies between -5 and +reach from
+  // the mouth. Bound all contractions by one rectangle from the toe.
   private stillWater(w:World) {
-    const pumps=w.animals.filter(a=>a.species==='rotifer').map(a=>({
-      ...point(a.anchor,-143*a.size,0),range2:((143+111+260)*a.size)**2
-    }))
+    const extended=143+111
+    const near=extended*(1-.49)-5,far=extended+reach,center=(near+far)*.5
+    const radius=Math.hypot(far-center,flank)
+    const pumps=w.animals.filter(a=>a.species==='rotifer').map(a=>{
+      // Until the next jet or wake, the heading eases from its current
+      // angle towards the anchor ± (.062 + .041) radians. The centre
+      // can shift by at most that arc length, even after a strong jet.
+      const swing=Math.max(.062+.041,Math.abs(a.a-a.anchor.a))
+      return {...point(a.anchor,(center-143)*a.size,0),range2:((radius+center*swing)*a.size)**2}
+    })
     const active:number[]=[],rest=new Float64Array(this.motes.length*3)
     for(let j=0;j<this.motes.length;j++) {
       const d=this.motes[j]
@@ -204,9 +216,9 @@ export class Field {
   }
   // Suspended fines pass through the filter and leave behind the last limb.
   // Near the ventral opening they are entrained by the moving carapace.
-  private branchialFlow(d:Mote,a:Animal,t:number,water:{x:number,y:number}) {
+  private branchialFlow(d:Mote,a:Animal,t:number,water:XY,c:number,s:number,pc:number,ps:number) {
     const p=a.previous, dx=(d.x-p.x)/a.size, dy=(d.y-p.y)/a.size
-    const u=dx*cos(p.a)+dy*sin(p.a),v=dy*cos(p.a)-dx*sin(p.a)
+    const u=dx*pc+dy*ps,v=dy*pc-dx*ps
     if(u< -152 || u>116 || v> -15 || v< -211) {
       const q=point(a,(-74+162*this.drift())*a.size,-193*a.size)
       d.x=q.x; d.y=q.y; d.z=q.z+(this.drift()-.5)*89
@@ -217,10 +229,10 @@ export class Field {
     const strength=(a.alarm?.16:1)*(.9+.23*sin(t*11.2-(68-u)*.038))
     const flowX=-(11+73*back+u*.16)*strength
     const flowY=(52-67*back+6*cos(u*.12+t*6.5))*strength
-    const at=point(a,u*a.size,v*a.size)
+    const x=u*a.size,y=v*a.size
     const follow=.35+.65*capture
-    water.x+=(at.x-d.x)/STEP*follow+(flowX*cos(a.a)-flowY*sin(a.a))*a.size
-    water.y+=(at.y-d.y)/STEP*follow+(flowX*sin(a.a)+flowY*cos(a.a))*a.size
+    water.x+=(a.x+c*x-s*y-d.x)/STEP*follow+(flowX*c-flowY*s)*a.size
+    water.y+=(a.y+s*x+c*y-d.y)/STEP*follow+(flowX*s+flowY*c)*a.size
     d.z+=a.z-p.z
     if(a.prey && a.comb!.bend>0) divert(d,a.prey,water,smooth(0,1,a.comb!.bend))
     d.vx=water.x; d.vy=water.y
@@ -238,11 +250,20 @@ export class Field {
       pumps.push({...mouth(a,a.size),s:a.size,u:cos(a.a),v:sin(a.a),a})
     }
     const count=(active??this.motes).length
+    // The tracers of each carapace are contiguous. Reuse its two
+    // coordinate frames for this tick, including after a rewind.
+    let source:Animal|undefined,c=0,s=0,pc=0,ps=0
     for(let j=0;j<count;j++) {
       const d=this.motes[active?active[j]:j]
       if(d.source?.species==='daphnia') {
-        current(w,d.x,d.y,water)
-        this.branchialFlow(d,d.source,w.tick*STEP,water)
+        if(source!==d.source) {
+          source=d.source
+          c=cos(source.a); s=sin(source.a)
+          pc=cos(source.previous.a); ps=sin(source.previous.a)
+        }
+        if(active) water.x=water.y=0
+        else current(w,d.x,d.y,water)
+        this.branchialFlow(d,source,w.tick*STEP,water,c,s,pc,ps)
         continue
       }
       // Replenish the inlet from out of focus. Fines reaching the buccal
@@ -256,13 +277,13 @@ export class Field {
         }
       }
       const x=d.x+d.vx*STEP*.5,y=d.y+d.vy*STEP*.5
-      if(w.eddies.length || w.wakes.length) current(w,x,y,water)
-      else water.x=water.y=0
+      if(active) water.x=water.y=0
+      else current(w,x,y,water)
       for(const m of pumps) {
         const dx=x-m.x,dy=y-m.y
-        if(dx*dx+dy*dy>260*260*m.s*m.s || Math.abs(d.z-m.z)>88) continue
+        if(dx*dx+dy*dy>reach*reach*m.s*m.s || Math.abs(d.z-m.z)>88) continue
         const u=(dx*m.u+dy*m.v)/m.s, v=(dy*m.u-dx*m.v)/m.s
-        if(u<=-5 || Math.abs(v)>136) continue
+        if(u<=-5 || Math.abs(v)>flank) continue
         feedingFlow(m.a,u,v,d.z-m.z,flow)
         water.x+=(m.u*flow.x-m.v*flow.y)*m.s
         water.y+=(m.v*flow.x+m.u*flow.y)*m.s
@@ -287,18 +308,27 @@ export class Field {
     const visible = (x:number,y:number,r:number) => Math.abs(x-v.x)<wide+r && Math.abs(y-v.y)<tall+r
     const dpr = 1/v.scale
     const ct=cos(t*.3),st=sin(t*.21)
-    const fines=relief?smooth(.2*relief,.78*relief,v.scale):1
-    for (const d of this.motes) {
+    // The phase of each free grain is fixed. Rotate the two harmonics
+    // using four shared time offsets instead of four trig calls per grain.
+    const phases=this.phases,ca=cos(ct),sa=sin(ct),cb=cos(st),sb=sin(st)
+    const cx=cos(st+t*.3),sx=sin(st+t*.3),cy=cos(ct+t*.21),sy=sin(ct+t*.21)
+    const fines=relief?(1-smooth(.24*relief,.87*relief,v.scale))*(1+.55*smooth(.5,1,relief)):0
+    const inlet=relief?smooth(.16*relief,.37*relief,v.scale):1
+    for (let j=0;j<this.motes.length;j++) {
+      const d=this.motes[j]
       if(!visible(d.x,d.y,d.r*3+22)) continue
-      // Preserve flow streaks, diatoms and feeding tracers. At low power
-      // resolve the bigger specks first, at their original optical depths.
+      // Resolve larger grains first, keeping moving streaks at every
+      // scale. A continuous size cutoff avoids submitting every distant
+      // speck the moment the aperture starts to open.
       const streak=d.kind===0 && (d.vx!==0 || d.vy!==0)
-      const weight=fines<1 && !d.kind && !streak?mix(1.35*smooth(.62,1.14,d.r),1,fines):1
-      if(!weight) continue
-      const b=sin(d.phase+ct)
       const tracer=d.kind>=4
-      const x=d.x-d.vx*(1-alpha)*STEP+(tracer ? .43*sin(d.phase+t*2.6) : 10*b+5*sin(d.phase*3+st+t*.3))
-      const y=d.y-d.vy*(1-alpha)*STEP+(tracer ? .39*cos(d.phase*3+t*2) : 12*cos(d.phase+st)+5*cos(d.phase*3+ct+t*.21))
+      const weight=tracer?inlet:fines && !d.kind && !streak?(1+.35*fines)*smooth(.62*fines,1.14*fines,d.r):1
+      if(!weight) continue
+      const i=j*4
+      const b=tracer?0:phases[i]*ca+phases[i+1]*sa
+      const x=d.x-d.vx*(1-alpha)*STEP+(tracer ? .43*sin(d.phase+t*2.6) : 10*b+5*(phases[i+2]*cx+phases[i+3]*sx))
+      const y=d.y-d.vy*(1-alpha)*STEP+(tracer ? .39*cos(d.phase*3+t*2) :
+        12*(phases[i+1]*cb-phases[i]*sb)+5*(phases[i+3]*cy-phases[i+2]*sy))
       const z=g.defocus(d.z-focus)
       let c=clamp(1-Math.abs(d.z-focus)*.0027,.17,1)*(d.source?1-smooth(48,80,Math.abs(d.z-d.source.z)):1)
       if(d.source?.species==='daphnia'){

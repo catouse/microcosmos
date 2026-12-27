@@ -113,14 +113,20 @@ function colony(g:Mesh,x:number,y:number,z:number,r:number,phase:number,t:number
   const cr=r/sqrt(sites.length)*(main?1.23:1.33)
   const size=g.px*r
   const resolved=size*(.58+.42*g.detail)
+  // Sample the same lattice more sparsely when even the whole sphere
+  // is only a few pixels across. Keep its projected green area below.
+  const coarse=main?Math.max(g.detail,smooth(3,6.4,size)):1
   const sparse=smooth(main?6:2,main?13:4,resolved)
   const fill=smooth(main?19:5,main?57:18,resolved)
-  const cells=main?1:Math.max(g.detail,smooth(.84,2.25,size))
+  // The six daughter spheres retain their shells, pigment and motion.
+  // When the entire daughter occupies a few pixels, resolve its surface
+  // cells only as they become separable on a busy display.
+  const cells=main?1:Math.max(g.detail,smooth(2.7,6.4,size))
   const normals:Position[]=[]
   // Cells overlap in projection at the rim. Keep their occlusion order
   // continuous when one crosses from the rear hemisphere to the front.
   const order:number[]=[]
-  for(let i=0;cells && i<sites.length;i+=fill?1:sparse?3:9){
+  for(let i=0;cells && i<sites.length;i+=fill?1:sparse?3:coarse?9:27){
     const s=sites[i],n=normals[i]=rotate(s.k,s.y,s.z)
     if(!visible || visible(x+n.x*r,y+n.y*r,main?14:cr*3.5)) order.push(i)
   }
@@ -128,7 +134,7 @@ function colony(g:Mesh,x:number,y:number,z:number,r:number,phase:number,t:number
   const detail=smooth(3.8,12.5,cr*g.px)
   const filaments=main?smooth(57,160,g.px*r):0
   // Keep the projected area of the green cells as intermediate sites resolve.
-  const cellRadius=cr*(1+.56*(1-fill))*sqrt(3/(1+2*sparse))
+  const cellRadius=cr*(1+.56*(1-fill))*sqrt(3/(1+2*sparse))*sqrt(3/(1+2*coarse))
   const haze=g.section(z)
   const clear=1-.75*smooth(.3,2,haze)
   g.dot(x,y,r*1.38,0x6cdb69,(main?.08:.13)*clear,BLOOM)
@@ -143,7 +149,7 @@ function colony(g:Mesh,x:number,y:number,z:number,r:number,phase:number,t:number
       const radius=cellRadius*site.radius
       g.material(17*i-px,1,31*i%139-py)
       const blur=g.section(pz)
-      const alpha=cells*(i%3?fill:i%9?sparse:1)*(.84+.13*n.z)*(1-.8*smooth(.32,2,blur))
+      const alpha=cells*(i%3?fill:i%9?sparse:i%27?coarse:1)*(.84+.13*n.z)*(1-.8*smooth(.32,2,blur))
       const fine=detail*alpha*(1-smooth(.45,1.65,blur))
       if(fine>.01){
         for(const index of site.links){
@@ -154,15 +160,18 @@ function colony(g:Mesh,x:number,y:number,z:number,r:number,phase:number,t:number
             .028*cr,0xcbf9a6,.39*fine,.77,3,[pz+.21*dz,pz+.5*dz,pz+.79*dz])
         }
       }
-      const angle=Math.atan2(-n.x,n.y),bend=.59+.41*Math.abs(n.z)
-      g.ellipse(px,py,radius,radius*bend,angle,greens[i%5],alpha,CHLOROPLAST)
       const beat=filaments*(1-smooth(.42,1.52,blur))*(1-.38*Math.abs(n.z))
-      if(beat<=.01 && fine<=.01) continue
+      // A flagellum may sweep through the image while its entire cell
+      // (including the tilted chloroplast and eyespot) is out of view.
+      const body=g.inView(px,py,1.65*radius)
+      const angle=body?Math.atan2(-n.x,n.y):0,bend=.59+.41*Math.abs(n.z)
+      if(body) g.ellipse(px,py,radius,radius*bend,angle,greens[i%5],alpha,CHLOROPLAST)
+      if(beat<=.01 && (!body || fine<=.01)) continue
       // Meridional and azimuthal tangents transport the eyespot, pyrenoid
       // and basal bodies with the cell, including across the optical axis.
       const {k,rho,c,s,delay}=site
       const m=rotate(-rho,k*c,k*s),a=rotate(0,-s,c)
-      if(fine>.01){
+      if(body && fine>.01){
         const mx=m.x*radius,my=m.y*radius,mz=m.z*radius
         const ax=a.x*radius,ay=a.y*radius,az=a.z*radius
         g.ellipse(px,py,radius*1.08,radius*bend*1.12,angle,0xd9ffba,.8*fine,VACUOLE)
@@ -356,6 +365,7 @@ export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
     for(let i=0;i<cilia.length;i+=fine?1:density?2:inner?4:8){
       const {c,ny,delay,length}=cilia[i],sy=ny>0?1:-1
       const x=side?(c+side)*.5:c, x0=axial(x,side || Math.sign(x)), y0=ripple(x)+sy*width(x)
+      if(!g.inView(x0,y0,16)) continue
       const phi=delay-p.phase*1.38,k=length*size
       const nx=.47*mix(x,c,waist), l=sqrt(nx*nx+ny*ny)||1
       const tx=ny/l, ty=-nx/l
@@ -373,7 +383,7 @@ export function paramecium(g: Mesh, a: Animal, p: Pose, t: number, alpha=1) {
   g.section(-17*size)
   g.loft(outline,0x9fdae5,.87,GLASS,3,true)
   // Rows of kinetosomes run diagonally over the curved pellicle.
-  if(fine) for(let row=0;row<13;row++){
+  if(.43*fine>=.003) for(let row=0;row<13;row++){
     const h=(row-6)/6.65
     // Insert each new basal body next to its original, then spread the
     // pair into the two inherited arrays without changing their order.

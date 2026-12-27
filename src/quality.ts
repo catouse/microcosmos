@@ -13,6 +13,7 @@ export class FrameQuality {
   private samples=0
   private elapsed=0
   private late=0
+  private busy=0
   private work=0
   private steady=0
   private delay=2400
@@ -24,11 +25,11 @@ export class FrameQuality {
 
   get scale() { return ratios[this.pixels] }
   private clear() {
-    this.samples=this.elapsed=this.late=this.work=0
+    this.samples=this.elapsed=this.late=this.busy=this.work=0
   }
   // Only live frames inform the sustained rendering budget. During a
   // paused pinch the very first stationary frame must be fully resolved.
-  sample(ms:number,work:number,zoom:number,held=false) {
+  sample(ms:number,work:number,zoom:number,held=false,interval=0,tracking=false) {
     const travel=Math.abs(Math.log(zoom/this.zoom))
     this.zoom=zoom
     // A visible, overloaded phone may exceed 200 ms several times in
@@ -44,19 +45,24 @@ export class FrameQuality {
     // Fade in the recovered detail more gradually than we shed it.
     const target=this.level/3
     this.load=Math.max(this.load-ms/480,Math.min(target,this.load+ms/140))
-    this.measure(ms,work)
-    return Math.min(1,this.load+this.motion*.46)
+    this.measure(ms,work,interval,tracking)
+    return Math.min(1,this.load+this.motion*.7)
   }
-  private measure(ms:number,work:number) {
+  private measure(ms:number,work:number,interval:number,tracking:boolean) {
     // A phone in power-saving mode can deliver a steady 30 Hz even for
     // an almost idle page. Avoid progressively blurring a clock-limited view.
     this.fixed=Math.abs(ms-1000/30)<1.5 && work<14?this.fixed+ms:0
     this.elapsed+=ms
     this.work+=work
+    if(work>=12 && interval<24) this.busy++
     this.samples++
-    if(ms>24) this.late++
+    // A deliberately spaced reflection or slow-motion frame only counts
+    // as late if we also missed its intended refresh.
+    if(ms>Math.max(24,interval+9)) this.late++
     // A single collection, compilation or slow touch event is not a trend.
-    if(this.samples<3 || this.elapsed<windowMs) return
+    const busy=this.busy*3>=this.samples*2
+    const urgent=this.busy>=3 && this.late>=3 && !this.fixed
+    if(this.samples<3 || this.elapsed<(urgent?windowMs/2:windowMs)) return
     const cost=this.work/this.samples
     if(this.probe>0) {
       this.probe-=this.elapsed
@@ -67,13 +73,22 @@ export class FrameQuality {
       if(this.probe>0) this.delay=Math.min(18000,this.delay*2)
       this.probe=0
       this.steady=0
-      // If most of the budget was spent preparing tissue, fewer output
-      // pixels won't help. Reserve deeper scale cuts for GPU-bound frames.
-      if(cost<13 || (this.level===3 && !this.pixels))
+      // When tissue preparation dominates, keep fine detail on a steady
+      // subject. Allow one extra pixel step during a sustained zoom only
+      // if geometry is already at its lightest and frames are still late.
+      if(cost<13 || (this.level===3 && this.pixels<(this.motion>.25?2:1)))
         this.pixels=Math.min(ratios.length-1,this.pixels+1)
       this.level=Math.min(3,this.level+(cost>24?2:1))
-    } else if(this.level && (this.late<=1 || capped) && this.motion<.1) {
-      this.steady+=this.elapsed*(cost<11.5 || capped?1:.33)
+    } else if(busy && !capped) {
+      // A long spell spent close to a full 60 Hz frame leaves little
+      // room for input or a clock drop. Ease geometry before missing
+      // refreshes, without reallocating the optical planes.
+      this.level=Math.min(3,this.level+1)
+      this.steady=0
+    } else if(this.level && (this.late<=1 || capped) && (tracking || this.motion<.1)) {
+      // A follow shot can change magnification on every feeding cycle.
+      // Count timely frames there, but wait for a manual zoom to settle.
+      this.steady+=this.elapsed*(cost<8.5 || capped?1:.33)
       if(this.steady>=this.delay) {
         this.probe=1300
         this.level=Math.max(0,this.level-1)

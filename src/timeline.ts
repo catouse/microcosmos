@@ -7,6 +7,8 @@ const seconds=(frame:number)=>(frame*STEP).toFixed(3)+' s'
 export function bindTimeline(paused:()=>boolean, jump:(frame:number,play?:boolean)=>void) {
   const root=document.getElementById('timeline')!
   const rail=document.getElementById('rail')!
+  const track=rail.querySelector<HTMLElement>('.track')!
+  const needle=rail.querySelector<HTMLElement>('.needle')!
   const marks=document.getElementById('marks')!
   const segment=document.getElementById('segment')!
   const hint=document.getElementById('preview')!
@@ -22,6 +24,9 @@ export function bindTimeline(paused:()=>boolean, jump:(frame:number,play?:boolea
   let selection:Playback['loop']=null
   let buttons:HTMLButtonElement[]=[]
   let active:HTMLButtonElement|undefined
+  // Reading layout after every lens and timecode write forces a new
+  // layout pass. Re-measure on connection or when the rail changes size.
+  window.addEventListener('resize',()=>{width=0})
 
   function percent(frame:number) {
     return 100*clamp((frame-p!.start)/(p!.end-p!.start))+'%'
@@ -36,7 +41,7 @@ export function bindTimeline(paused:()=>boolean, jump:(frame:number,play?:boolea
   function draw(alpha:number) {
     if(!p) return
     const frame=p.elapsed(alpha)/STEP
-    const w=rail.clientWidth
+    const w=width || rail.clientWidth
     if(w!==width || end!==p.end || lastMarks!==p.moments || count!==p.moments.length) {
       width=w
       end=p.end
@@ -65,7 +70,9 @@ export function bindTimeline(paused:()=>boolean, jump:(frame:number,play?:boolea
       if(focus instanceof HTMLButtonElement && focus.dataset.frame)
         buttons.find(b=>b.dataset.frame===focus.dataset.frame)?.focus({preventScroll:true})
     }
-    rail.style.setProperty('--at',percent(frame))
+    const at=percent(frame)
+    needle.style.left=at
+    if(!p.loop) track.style.setProperty('--at',at)
     setRange(seek,p.start,p.end,clamp(frame,p.start,p.end))
     const current=buttons.find(b=>Math.abs(Number(b.dataset.frame)-frame)<6)
     if(active!==current) {
@@ -119,7 +126,7 @@ export function bindTimeline(paused:()=>boolean, jump:(frame:number,play?:boolea
     const {at,mode,x}=drag
     const delta=e.clientX-x
     const frame=Math.abs(delta)<3 ? at : mode==='start'||mode==='end' ?
-      at+Math.round(delta/width*(p.end-p.start)) : point(e)
+      at+Math.round(delta/(width || rail.clientWidth)*(p.end-p.start)) : point(e)
     if(mode==='select') {
       if(at===frame) scrub(at)
       else {
@@ -163,6 +170,7 @@ export function bindTimeline(paused:()=>boolean, jump:(frame:number,play?:boolea
 
   function connect(next:Playback|null) {
     p=next
+    width=0
     root.hidden=!p
     hint.hidden=true
     drag=null

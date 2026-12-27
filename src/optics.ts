@@ -88,10 +88,10 @@ export function microscope(canvas: HTMLCanvasElement, leaf: HTMLImageElement) {
   const indices = gl.createBuffer()
   gl.bindBuffer(gl.ARRAY_BUFFER,attributes)
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices)
-  for(const [i,size] of [2,2,2,2,3,4].entries()){
+  for(const [i,size] of [2,2,2,2,2,4].entries()){
     gl.enableVertexAttribArray(i)
     const tint=i===5
-    gl.vertexAttribPointer(i,size,tint ? gl.UNSIGNED_BYTE : gl.FLOAT,tint,FLOATS*4,tint ? (FLOATS-1)*4 : i*8)
+    gl.vertexAttribPointer(i,size,tint ? gl.UNSIGNED_BYTE : gl.FLOAT,tint,FLOATS*4,i*8)
   }
   gl.bindVertexArray(null)
   function texture(unit: number, tile=false) {
@@ -145,31 +145,37 @@ export function microscope(canvas: HTMLCanvasElement, leaf: HTMLImageElement) {
   gl.uniform1i(tissue.u.grain,0)
   gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
   let previousBytes = 0
-  function render(v: View, w: World, time: number) {
-    const width = canvas.width, height = canvas.height
-    const ratio = width / v.width
-    function setCamera({p,u}: ReturnType<typeof program>) {
-      gl.useProgram(p)
-      gl.uniform2f(u.center,v.x,v.y)
-      gl.uniform2f(u.screen,width,height)
-      gl.uniform1f(u.magnify,v.scale*ratio)
-      gl.uniform1f(u.axis,v.axis)
-    }
+  function setCamera({p,u}: ReturnType<typeof program>,v:View,width:number,height:number) {
+    const ratio=width/v.width
+    gl.useProgram(p)
+    gl.uniform2f(u.center,v.x,v.y)
+    gl.uniform2f(u.screen,width,height)
+    gl.uniform1f(u.magnify,v.scale*ratio)
+    gl.uniform1f(u.axis,v.axis)
+  }
+  function planes(v:View,width:number,height:number) {
+    const ratio=width/v.width
     gl.bindVertexArray(vao)
     gl.bindBuffer(gl.ARRAY_BUFFER,attributes)
     if (previousBytes !== mesh.data.byteLength) {
       gl.bufferData(gl.ARRAY_BUFFER,mesh.data.byteLength,gl.DYNAMIC_DRAW)
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.indices.byteLength,gl.DYNAMIC_DRAW)
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.layers[0].indices.byteLength*mesh.layers.length,gl.DYNAMIC_DRAW)
       previousBytes=mesh.data.byteLength
     }
-    if(mesh.count){
+    const bytes=mesh.layers[0].indices.BYTES_PER_ELEMENT
+    if(mesh.vertices){
       gl.bufferSubData(gl.ARRAY_BUFFER,0,mesh.data,0,mesh.vertices*FLOATS)
-      gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER,0,mesh.indices,0,mesh.count)
+      let offset=0
+      for(const layer of mesh.layers) {
+        if(layer.count) gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER,offset,layer.indices,0,layer.count)
+        offset+=layer.count*bytes
+      }
     }
-    setCamera(tissue)
+    setCamera(tissue,v,width,height)
     gl.uniform2f(tissue.u.focal,mesh.clearRange,mesh.gain)
     gl.uniform2f(tissue.u.cap,1/(RADIUS*RADIUS),.84*(1-smooth(1.06,3.12,v.zoom))/RADIUS)
     gl.enable(gl.BLEND)
+    let offset=0
     for(const [i,t] of targets.entries()){
       // Keep the aperture similar at different device pixel ratios.
       const scale=i===0?1:(i===1?.36:.107)/Math.max(1,ratio*.85)
@@ -178,7 +184,9 @@ export function microscope(canvas: HTMLCanvasElement, leaf: HTMLImageElement) {
       gl.clear(gl.COLOR_BUFFER_BIT)
       gl.uniform1f(tissue.u.layer,i)
       gl.uniform1f(tissue.u.minWidth,.77*v.width/(v.scale*tw))
-      if(mesh.count) gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_INT,0)
+      const count=mesh.layers[i].count
+      if(count) gl.drawElements(gl.TRIANGLES,count,bytes===2?gl.UNSIGNED_SHORT:gl.UNSIGNED_INT,offset)
+      offset+=count*bytes
     }
     gl.bindVertexArray(null)
     gl.disable(gl.BLEND)
@@ -195,8 +203,14 @@ export function microscope(canvas: HTMLCanvasElement, leaf: HTMLImageElement) {
       if(v.zoom>1) gl.drawArrays(gl.TRIANGLES,0,3)
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+  }
+  function render(v: View, w: World, time: number) {
+    const width=canvas.width,height=canvas.height
+    // Allocate the optical planes before the first dive. The reflection
+    // alone never reads them so no clears are needed at rest on the leaf.
+    if(v.zoom>1 || targets[0].w!==width || targets[0].h!==height) planes(v,width,height)
     gl.viewport(0,0,width,height)
-    setCamera(optics)
+    setCamera(optics,v,width,height)
     const {u} = optics
     gl.uniform1f(u.zoom,v.zoom)
     gl.uniform1f(u.focus,v.focus)

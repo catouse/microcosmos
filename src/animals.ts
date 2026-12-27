@@ -30,7 +30,7 @@ function antenna(g: Mesh, beat: number, front: boolean) {
         const bend=theta2+dy*(.23*sin(phase-.44)+.08*cos(j*2.33))
         const bx=ex+cos(bend)*l*.65, by=ey+sin(bend)*l*.65
         g.hair(ex,ey,bx,by,qx,qy,.98,pearl,.83*k,.07,9)
-        if(g.px>.6) for(let h=1;h<=12;h++){
+        if(g.px>.6 && g.inView(ex,ey,l+12)) for(let h=1;h<=12;h++){
           const f=h/14,u=1-f
           const px=ex*u*u+2*bx*f*u+qx*f*f,py=ey*u*u+2*by*f*u+qy*f*f
           const nx=cos(theta2+(h%2?1:-1)*.43),ny=sin(theta2+(h%2?1:-1)*.43)
@@ -61,7 +61,7 @@ function filterComb(g:Mesh,i:number,t:number,load:number) {
     const {x:u,y:v,bx,by,ex,ey}=seta(limb,j,load)
     const sheen=(.71+.09*cos(j*1.6+phase)+.045*load)*(j%3?resolved:j%6?inner:2-inner)
     g.hair(u,v,bx,by,ex,ey,.48+.077*sin(4*j),j%3?0xffefcd:pearl,sheen,.09,8)
-    if(!fine) continue
+    if(!fine || !g.inView(u,v,4+Math.max(Math.abs(bx-u)+Math.abs(by-v),Math.abs(ex-u)+Math.abs(ey-v)))) continue
     g.dot(u,v,.72,0xfde69d,.86*fine,VACUOLE)
     // Slender setules bridge the spaces between adjacent filter hairs.
     for(let k=1;k<9;k++){

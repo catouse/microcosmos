@@ -2,10 +2,79 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createWorld, divisionSample, step, mouth, point, pose, stir, STEP } from '../src/sim.ts'
 import { Field, speciesDraw } from '../src/field.ts'
-import { Mesh, FLOATS, CHLOROPLAST } from '../src/mesh.ts'
+import { Mesh, FLOATS, CHLOROPLAST, CYTOPLASM, THREAD } from '../src/mesh.ts'
 import { focalPlane } from '../src/optics.ts'
 import { Camera, scaleAtOne } from '../src/camera.ts'
 import { volvox } from '../src/plankton.ts'
+
+test('each aperture gets just its visible layers, including crossing flagella and curved walls',()=>{
+  const g=new Mesh()
+  g.reset(7,400)
+  const at=blur=>g.clearRange+blur/g.gain
+  const dot=z=>{g.section(z);g.dot(0,0,1,0xffffff,1)}
+  dot(0)
+  dot(-at(.6))
+  dot(at(1.5))
+  dot(-at(3))
+  g.section(at(2.5))
+  g.ellipse(0,0,32,32,0,0x69cf87,.35,CYTOPLASM,-32)
+  const filament=g.vertices
+  g.hair(0,0,5,4,10,0,.3,0xffffff,1,.6,6,[-35,0,35])
+  const starts=g.layers.map(layer=>{
+    const order=[]
+    for(let i=0;i<layer.count;i+=6) {
+      const k=layer.indices[i]
+      assert.ok(k+3<g.vertices)
+      assert.deepEqual([...layer.indices.subarray(i,i+6)],[k,k+1,k+2,k+2,k+1,k+3])
+      order.push(k)
+    }
+    return order
+  })
+  const tail=Array.from({length:(g.vertices-filament)/2-1},(_,i)=>filament+2*i)
+  assert.deepEqual(starts,[[0,4,16,...tail],[4,8,16,...tail],[8,12,16,...tail]])
+  // The vertex format stores the material and side together.
+  for(let i=filament;i<g.vertices;i++) assert.equal(g.data[i*FLOATS+5],(i%2?1:-1)*(THREAD+1))
+  g.reset(7,400)
+  assert.ok(g.layers.every(l=>!l.count))
+})
+
+test('a dense dive crosses the 16-bit index limit without a torn or reordered surface',()=>{
+  const g=new Mesh()
+  g.reset(3,30)
+  for(let i=0;i<16500;i++) g.dot(i,0,1,0xffffff,1)
+  const {indices,count}=g.layers[0]
+  assert.equal(count,16500*6)
+  assert.ok(indices instanceof Uint32Array)
+  for(let i=0;i<count;i+=6) assert.equal(indices[i+5],i/6*4+3)
+  assert.equal(g.data[(g.vertices-1)*FLOATS],16500)
+})
+
+test('leaving a dense field restores compact uploads without churning buffers on the next dive',()=>{
+  const g=new Mesh()
+  const fill=n=>{
+    g.reset(3,30)
+    for(let j=0;j<n;j++){
+      g.section([0,40,-160][j%3])
+      g.dot(j,0,1,0xffffff,1)
+    }
+  }
+  fill(17000)
+  const original=g.layers.map(l=>l.indices.slice(0,l.count))
+  const buffers=[g.data,...g.layers.map(l=>l.indices)].map(x=>x.buffer)
+  // Slight variation around the limit should not shift formats each frame.
+  fill(16200)
+  fill(17000)
+  assert.ok(g.layers.every(l=>l.indices instanceof Uint32Array))
+  fill(400)
+  fill(500)
+  for(const [i,l] of g.layers.entries()) {
+    assert.ok(l.indices instanceof Uint16Array)
+    assert.deepEqual(new Uint32Array(l.indices.subarray(0,l.count)),original[i].subarray(0,l.count))
+  }
+  fill(17000)
+  for(const [i,l] of g.layers.entries()) assert.deepEqual(l.indices.subarray(0,l.count),original[i])
+  for(const [i,x] of [g.data,...g.layers.map(l=>l.indices)].entries()) assert.equal(x.buffer,buffers[i])
+})
 
 test('calm checkpoints share only immobile grains and wake every grain on a disturbance',()=>{
   const w=createWorld(26),f=new Field(w)
@@ -46,6 +115,26 @@ test('skipping resting grains matches scanning the full field as rotifers retrac
   }
 })
 
+test('the calm inlet includes both flanks as a deflected crown straightens and extends',()=>{
+  for(const turn of [-.81,0,.81]) {
+    const w=createWorld(),a=w.animals[0],f=new Field(w)
+    w.animals=[a]
+    const toe=point(a.anchor,-143*a.size,0)
+    a.a=a.anchor.a+turn
+    const probes=[]
+    for(const angle of [turn,-.103,.103]) for(const contraction of [0,.89]) {
+      const pose={...toe,a:a.anchor.a+angle}
+      const length=254*(1-.49*contraction)
+      for(const [u,v] of [[-4,-136],[-4,136],[220,-135],[220,135],[260,0]]) {
+        probes.push({...point(pose,(length+u)*a.size,v*a.size),vx:0,vy:0,r:1,kind:0})
+      }
+    }
+    f.motes=probes
+    f.advect(w)
+    assert.equal(f.snapshot().calm.active.length,probes.length)
+  }
+})
+
 test('adaptive sampling preserves the simulation and can return to a pixel-identical mesh',()=>{
   const w=createWorld(26),f=new Field(w),c=new Camera(),full=new Mesh(),adaptive=new Mesh()
   for(let i=0;i<90;i++){step(w);f.advect(w)}
@@ -61,7 +150,12 @@ test('adaptive sampling preserves the simulation and can return to a pixel-ident
     draw(adaptive,0)
     assert.equal(full.vertices,adaptive.vertices)
     assert.deepEqual(full.colors.subarray(0,full.vertices*FLOATS),adaptive.colors.subarray(0,adaptive.vertices*FLOATS))
-    assert.deepEqual(full.indices.subarray(0,full.count),adaptive.indices.subarray(0,adaptive.count))
+    full.layers.forEach(({indices,count},i)=>{
+      const layer=adaptive.layers[i]
+      // The preceding frame can leave identical triangles in different
+      // index widths. Compare their full values and order without narrowing.
+      assert.deepEqual(new Uint32Array(indices.subarray(0,count)),new Uint32Array(layer.indices.subarray(0,layer.count)))
+    })
   }
   assert.deepEqual(f.snapshot(),before)
   assert.equal(JSON.stringify(w),state)
@@ -81,7 +175,7 @@ test('a dive scans from the near layer without replacing the specimen at low pow
     assert.ok(z<=plane && z>=v.focus)
     plane=z
     f.render(g,w,v,0,1,0)
-    assert.equal(g.count>0,zoom>1)
+    assert.equal(g.layers.some(l=>l.count),zoom>1)
     counts.push(g.vertices)
   }
   assert.ok(counts[1]<counts[2] && counts[2]<counts[5])
@@ -151,8 +245,8 @@ test('cropping preserves every intersecting strip and its depth, including the d
   // Compare whole quads, including spans whose vertices are all off screen.
   function intersecting(g) {
     const output=[]
-    for(let i=0;i<g.count;i+=6) {
-      const first=g.indices[i]*FLOATS
+    for(const layer of g.layers) for(let i=0;i<layer.count;i+=6) {
+      const first=layer.indices[i]*FLOATS
       let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity
       for(let j=first;j<first+4*FLOATS;j+=FLOATS) {
         const x=(g.data[j]-v.x)*v.scale+v.width*.5,y=(v.y-g.data[j+1])*v.scale+v.height*v.axis
@@ -188,9 +282,9 @@ test('cropping preserves every intersecting strip and its depth, including the d
 
 test('zoom resolves additional Volvox cells without replacing the visible ones',()=>{
   const a=createWorld().animals.find(a=>a.species==='volvox')
-  const cells=scale=>{
+  const cells=(scale,relief=0)=>{
     const g=new Mesh(), sites=new Set()
-    g.reset(scale)
+    g.reset(scale,1,undefined,relief)
     g.ellipse=(x,y,rx,ry,angle,color,opacity,kind)=>{
       if(kind===CHLOROPLAST && opacity>0) sites.add(x+','+y)
     }
@@ -202,6 +296,12 @@ test('zoom resolves additional Volvox cells without replacing the visible ones',
   assert.deepEqual(mid,high)
   for(const site of low) assert.ok(high.has(site))
   for(const site of high) assert.ok(close.has(site))
+  // Lighter samples still rotate with the very same cell sites.
+  const far=cells(.05,1),near=cells(.14,1)
+  assert.ok(far.size>0 && far.size<near.size && near.size<low.size)
+  for(const site of far) assert.ok(near.has(site))
+  for(const site of near) assert.ok(low.has(site))
+  assert.deepEqual(cells(8,1),close)
 })
 
 test('tracers enter along the axis, turn at the lips and return on both flanks',()=>{

@@ -32,7 +32,7 @@ let previewState:{bounds:Bounds,scale:number,cue?:Moment}|undefined
 let notesDirty=false
 const noteInputs={name:withName,scale:withScale,captions:withCaptions}
 const editor=bindAnnotationEditor(canvas,noteInputs,
-  ()=>{notesDirty=true},p=>copyLink(presetLink(p,camera.follow!.species,location.href),'预设'))
+  ()=>{notesDirty=true;requestFrame()},p=>copyLink(presetLink(p,camera.follow!.species,location.href),'预设'))
 let exporting:AbortController|null=null
 const zoom = $<HTMLInputElement>('#zoom')
 const slider = $<HTMLInputElement>('#adjustValue')
@@ -76,7 +76,7 @@ function drawingSize() {
   if(canvas.width!==width) canvas.width=width
   if(canvas.height!==height) canvas.height=height
   previewState=undefined
-  dirty=true
+  invalidate()
 }
 function sizes() {
   if(exporting) return
@@ -163,7 +163,7 @@ function travel(to:'pond'|'home'|Animal,closeup=false) {
   setPlayback(camera.closeup?new Playback(world,field,camera,alpha,recording):null)
   tooltip.hidden=true
   if(to==='home') setMode(false)
-  dirty=true
+  invalidate()
 }
 
 function observeDivision(animal:Animal) {
@@ -202,7 +202,7 @@ function resume() {
   camera.resize(from.width,from.height)
   if(!paused && !reducedMotion.matches) camera.flyFrom(from)
   tooltip.hidden=true
-  dirty=true
+  invalidate()
 }
 function needsNewSample(a:Animal) {
   return !!live && !camera.closeup && (a!==world.animals[0] || (a.fissions>0 && !a.daughter))
@@ -213,7 +213,7 @@ function leave() {
     camera.detach()
     setPlayback(null)
   }
-  dirty=true
+  invalidate()
 }
 function choose(key:string) {
   restore()
@@ -227,21 +227,25 @@ function updateText(el:HTMLElement|Text,text:string) {
   if(el.textContent!==text) el.textContent=text
 }
 let lastSelected: string | undefined
+let lastZoom=0
 function updateUI() {
   const follow=camera.follow
   const surface=v.zoom<1.7 && !camera.flight
   const key=follow?.species || (surface?'home':'')
-  const log=Math.log(v.zoom)/Math.log(MAX_ZOOM)
-  const zoomText=(Math.round(v.zoom*(v.zoom<10?10:1))/(v.zoom<10?10:1))+'×'
-  const scale=fieldScale(v)
-  if(!zoom.matches(':active') && Math.abs(zoom.valueAsNumber-log*1000)>=1) zoom.value=String(log*1000)
-  if(zoom.getAttribute('aria-valuetext')!==zoomText) zoom.setAttribute('aria-valuetext',zoomText)
-  $('#indicator').style.bottom=100*log+'%'
-  updateText($('#zoomText'),zoomText)
-  button('minus').toggleAttribute('disabled',camera.target.zoom<1.0001)
-  button('plus').toggleAttribute('disabled',camera.target.zoom>=MAX_ZOOM-.001)
-  updateText($('#distance'),scale.label)
-  $('#scaleBar').style.width=scale.width+'px'
+  if(dirty || lastZoom!==v.zoom) {
+    const log=Math.log(v.zoom)/Math.log(MAX_ZOOM)
+    const zoomText=(Math.round(v.zoom*(v.zoom<10?10:1))/(v.zoom<10?10:1))+'×'
+    const scale=fieldScale(v)
+    if(!zoom.matches(':active') && Math.abs(zoom.valueAsNumber-log*1000)>=1) zoom.value=String(log*1000)
+    if(zoom.getAttribute('aria-valuetext')!==zoomText) zoom.setAttribute('aria-valuetext',zoomText)
+    $('#indicator').style.bottom=100*log+'%'
+    updateText($('#zoomText'),zoomText)
+    button('minus').toggleAttribute('disabled',camera.target.zoom<1.0001)
+    button('plus').toggleAttribute('disabled',camera.target.zoom>=MAX_ZOOM-.001)
+    updateText($('#distance'),scale.label)
+    $('#scaleBar').style.width=scale.width+'px'
+    lastZoom=v.zoom
+  }
   $('#dive').toggleAttribute('hidden',!!follow || !surface || v.zoom>1.08)
   $('#modes').toggleAttribute('hidden',v.zoom<1.74 && !playback)
   if(playback) {
@@ -278,7 +282,7 @@ function togglePlay() {
   b.setAttribute('aria-label',label)
   b.replaceChildren(createElement(paused? Play:Pause))
   last=0
-  dirty=true
+  invalidate()
 }
 
 function showSpeed() {
@@ -330,7 +334,7 @@ function jump(frame:number,play=false) {
   showSpeed()
   tooltip.hidden=$('#notice').hidden=true
   last=0
-  dirty=true
+  invalidate()
 }
 function toggleLoop() {
   const p=playback
@@ -338,7 +342,7 @@ function toggleLoop() {
   if(p.loop) {
     p.clearLoop()
     showSpeed()
-    dirty=true
+    invalidate()
     return
   }
   const length=2/STEP
@@ -486,7 +490,7 @@ function singleFrame(direction:1|-1) {
   }
   else advance()
   tooltip.hidden=true
-  dirty=true
+  invalidate()
 }
 function setMode(pan:boolean) {
   panMode=pan
@@ -511,7 +515,7 @@ function adjust() {
   if(lighting) v.light=value/100
   else camera.focusOffset=value
   $('#value').textContent=lighting ? value+'%' : (value>0?'+':'')+value+' μm'
-  dirty=true
+  invalidate()
 }
 function showPanel(mode:'light'|'focus') {
   const old=adjustMode
@@ -559,7 +563,7 @@ function zoomBy(factor:number, x?:number,y?:number) {
   const anchor = x!==undefined && y!==undefined ? toWorld(v,x,y) : null
   const centered = anchor && v.zoom<1.74 && Math.hypot(anchor.x,anchor.y)>RADIUS*.89
   camera.zoomTo((camera.flight || camera.closeup?v.zoom:camera.target.zoom)*factor,centered?undefined:x,centered?undefined:y)
-  dirty=true
+  invalidate()
   tooltip.hidden=true
 }
 
@@ -581,7 +585,7 @@ function flushPinch() {
   if(pair && next && pair.span>5 && next.span>5 &&
     (pair.x!==next.x || pair.y!==next.y || pair.span!==next.span)) {
     camera.pinch(pair,next,next.span/pair.span)
-    dirty=true
+    invalidate()
   }
   pair=next
 }
@@ -645,6 +649,7 @@ function pointerInput() {
     pointers.set(e.pointerId,next)
     if(pointers.size>1) {
       pinchPending=true
+      requestFrame()
       return
     }
     const start=dragged?p:down
@@ -668,7 +673,7 @@ function pointerInput() {
       stroke.move(from,next)
     }
     dragged=true
-    dirty=true
+    invalidate()
   }
   canvas.onpointerleave=()=>{tooltip.hidden=true}
   function release(e:PointerEvent) {
@@ -676,6 +681,7 @@ function pointerInput() {
     flushPinch()
     pointers.delete(e.pointerId)
     pair=fingerPair()
+    if(playback?.preparing) requestFrame()
     if(e.type==='pointerup') {
       stroke.end()
       if(e.button===0 && !dragged && !dismissingAnnotations && !pointers.size)
@@ -696,6 +702,7 @@ function controls() {
     $('#ticks').append(tick)
   }
   for(const b of subjects) b.onclick=()=>choose(b.dataset.key!)
+  help.onclose=linkDialog.onclose=requestFrame
   button('guide').onclick=()=>help.showModal()
   button('close').onclick=()=>help.close()
   help.onclick=e=>{
@@ -725,7 +732,7 @@ function controls() {
     if(!a) return
     if(camera.inspecting) {
       camera.resumeCloseup(reducedMotion.matches)
-      dirty=true
+      invalidate()
     } else if(a.species==='paramecium' && (!live || needsNewSample(a))) observeDivision(a)
     else travel(a,!camera.closeup)
   }
@@ -744,7 +751,7 @@ function controls() {
   zoom.onpointerup=zoom.onpointercancel=()=>{touchZoom=false}
   zoom.oninput=()=>{
     camera.zoomTo(MAX_ZOOM**(zoom.valueAsNumber/1000),undefined,undefined,touchZoom)
-    dirty=true
+    invalidate()
   }
   button('leave').onclick=leave
   const fullscreen=button('fullscreen')
@@ -823,20 +830,53 @@ function draw(w:World,f:Field,lens:Camera,phase:number,relief=0) {
   display.render(lens.view,w,time)
 }
 
-let frameId=0,refine=false
+let frameId:number|undefined, surfaceTimer=0
+let ready=false,lost=false,refine=false,interval=0
+const touch=matchMedia('(pointer: coarse)')
+
+// A settled pause has no animation clock. Input can also interrupt the
+// slower glint on the leaf without waiting for its next scheduled paint.
+function requestFrame() {
+  if(surfaceTimer) {
+    clearTimeout(surfaceTimer)
+    surfaceTimer=0
+  }
+  if(frameId==null && ready && !document.hidden && !lost && !exporting)
+    frameId=requestAnimationFrame(frame)
+}
+function invalidate() {
+  dirty=true
+  requestFrame()
+}
+function movingLens() {
+  const t=camera.target
+  return !!camera.flight || (!camera.closeup &&
+    Math.abs(v.x-t.x)+Math.abs(v.y-t.y)+Math.abs(v.zoom-t.zoom)+(!camera.follow?Math.abs(v.focus-camera.focusGoal):0)>.0002)
+}
 function frame(now:number) {
-  frameId=requestAnimationFrame(frame)
-  if(exporting) return
+  if(exporting) { frameId=undefined; return }
   const start=performance.now()
   if(live && !camera.follow) restore()
   flushPinch()
   const elapsed=last?now-last:0
-  const dt=clamp(elapsed/1000,0,.16)
+  const dialog=help.open || linkDialog.open
+  const freeze=paused || editor.dragging || dialog
+  const speed=playback?.speed??1
+  const moving=movingLens()
+  // At half speed one simulation step lasts 33 ms. Preserve at least
+  // one paint per step. Gestures and lens moves get the next refresh.
+  if(touch.matches && !freeze && !dirty && !notesDirty && !moving && !pointers.size &&
+    !stroke.active && !world.feedRequested && elapsed>0) {
+    if(speed<1) interval=1000/30
+    if(elapsed<(speed<1?30:10)) {
+      frameId=requestAnimationFrame(frame)
+      return
+    }
+  }
+  const dt=paused && elapsed>250?STEP:clamp(elapsed/1000,0,.16)
   last=now
-  const freeze=paused || editor.dragging || help.open || linkDialog.open
   if(freeze) stroke.clear()
   else {
-    const speed=playback?.speed??1
     alpha+=dt*speed/STEP
     // A slow paint can span several simulation steps. Assign each impulse
     // to its own step before recording, rather than the next rendered frame.
@@ -853,20 +893,22 @@ function frame(now:number) {
     }
     if(stroke.active && stroke.apply(world,v,now)) recordInput()
   }
-  const t=camera.target
-  const moving=camera.flight || (!camera.closeup &&
-    Math.abs(v.x-t.x)+Math.abs(v.y-t.y)+Math.abs(v.zoom-t.zoom)+(!camera.follow?Math.abs(v.focus-camera.focusGoal):0)>.0002)
   const update=!freeze || moving || dirty
   const redraw=update || refine
   if(redraw) {
     // The final sharp pass of a paused gesture must reuse the exact lens,
     // including the subpixel remainder of a damped wheel or slider move.
-    if(update) camera.update(dt,alpha,freeze)
-    const relief=quality.sample(freeze && (!paused || camera.closeup)?0:elapsed,frameCost,v.zoom,freeze)
+    // The time between two glints belongs to the water, not to a dive
+    // or wheel gesture that just began.
+    if(update) camera.update(interval && v.zoom===1 && moving?Math.min(dt,STEP):dt,alpha,freeze)
+    const relief=quality.sample(freeze && (!paused || camera.closeup)?0:elapsed,
+      frameCost,v.zoom,freeze,interval,camera.closeup && !camera.flight)
     // Resize just before painting, without resetting the camera or timeline.
     const scale=paused?1:quality.scale
     if(scale!==frameQuality) {frameQuality=scale;drawingSize()}
-    draw(world,field,camera,alpha,relief)
+    // Target subpixel filament detail on touch screens. Held frames and
+    // exports use the full tessellation.
+    draw(world,field,camera,alpha,touch.matches && !freeze?Math.max(.4,relief):relief)
     updateUI()
     previewAnnotations()
     if(!tooltip.hidden && hit(hoverX,hoverY)!==hovered) {
@@ -878,7 +920,7 @@ function frame(now:number) {
   } else if(notesDirty) previewAnnotations()
   if(playback) {
     const count=playback.moments.length
-    if(!pointers.size && !help.open) {
+    if(!pointers.size && !dialog && playback.preparing) {
       // Leave room for compositing, especially while the lens is moving.
       const spare=12-(performance.now()-start)
       if(spare>0) playback.prepare(Math.min(4,spare))
@@ -886,6 +928,21 @@ function frame(now:number) {
     if(redraw || count!==playback.moments.length) timeline.draw(alpha)
   }
   frameCost=performance.now()-start
+  frameId=undefined
+  interval=0
+  if(freeze && !refine && !movingLens() && (dialog || paused && (!playback?.preparing || pointers.size))) {
+    // Retain short intervals between paused pinch samples. Resuming
+    // playback or closing a modal starts from a fresh clock.
+    if(dialog) last=0
+    return
+  }
+  if(!freeze && v.zoom===1 && !camera.follow && !movingLens() && !pointers.size &&
+    !stroke.active && !world.eddies.length && !world.wakes.length) {
+    // Only the slow reflection changes at the surface. The next frame
+    // integrates all elapsed fixed steps, including invisible animals.
+    interval=1000/15
+    surfaceTimer=window.setTimeout(requestFrame,56)
+  } else requestFrame()
 }
 
 async function loadClip() {
@@ -958,15 +1015,14 @@ async function start() {
   // Interpolation starts at the previous pose. Prepare the first pair before
   // a deep link records frame zero, so the first single step visibly moves.
   advance()
-  let lost=false,ready=false
   // Visibility and context events can arrive in either order. Resume a
   // single clock only when both the page and the optical planes are ready.
   function syncClock() {
-    cancelAnimationFrame(frameId)
+    if(frameId!=null) cancelAnimationFrame(frameId)
+    frameId=undefined
     cancelPointers()
     last=0
-    dirty=true
-    if(ready && !document.hidden && !lost) frameId=requestAnimationFrame(frame)
+    invalidate()
   }
   document.addEventListener('visibilitychange',syncClock)
   canvas.addEventListener('webglcontextlost',e=>{

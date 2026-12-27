@@ -95,6 +95,7 @@ export class Playback {
   }
 
   get speed() { return rates[this.rate] }
+  get preparing() { return this.prepared<this.end }
   private get origin() { return this.first.scene.state.tick }
   get clip() {
     if(!this.loop) return null
