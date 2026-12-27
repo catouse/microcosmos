@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {applyPreset,capturePreset,clipPreset,parsePresets,presetLink,readPreset} from '../src/annotationPresets.ts'
+import {applyPreset,capturePreset,clipPreset,comparisonChoice,parsePresets,presetLink,readPreset} from '../src/annotationPresets.ts'
 import {observations,readClip} from '../src/clip.ts'
 
 function inputs(mask) {
@@ -80,6 +80,38 @@ test('clip layouts reuse an equivalent preset and never overwrite a different on
   const named={...p,title:'我的取食布局'}
   assert.equal(clipPreset(p,[...local,named]),named)
   assert.equal(local.length,2)
+})
+
+test('comparison remembers the chosen source even when a local copy matches the shared layout',()=>{
+  const clip=capturePreset('轮虫 · 片段布局',inputs(5),{scale:{size:.8}})
+  const copy={...clip,title:'收藏'}
+  const left=capturePreset('左侧',inputs(1),{name:{size:.9,center:{x:.2,y:.4}}})
+  const off=capturePreset('无标注',inputs(0),{})
+  const items=[copy,left,off]
+  assert.deepEqual(comparisonChoice(clip,clip,items),{source:'original',local:left})
+  assert.deepEqual(comparisonChoice(clip,clip,items,copy.title,copy.title),{source:'local',local:copy})
+  assert.deepEqual(comparisonChoice(clip,clip,items,copy.title),{source:'original',local:copy})
+  assert.deepEqual(comparisonChoice(clip,off,items,left.title),{source:'local',local:off})
+  assert.deepEqual(comparisonChoice(clip,clip,items,off.title),{source:'original',local:off})
+  assert.deepEqual(comparisonChoice(clip,clip,[copy]),{source:'original',local:copy})
+  assert.deepEqual(comparisonChoice(clip,clip,[]),{source:'original',local:undefined})
+})
+
+test('comparison detects edits and rechecks deleted or replaced presets without changing either source',()=>{
+  const clip=capturePreset('水蚤 · 片段布局',inputs(1),{scale:{size:.8}})
+  const local=capturePreset('我的布局',inputs(1),{scale:{size:1.2}})
+  const before=structuredClone([clip,local])
+  const flags=inputs(0),layout={}
+  for(const source of [clip,local,clip,local]) {
+    applyPreset(source,flags,layout)
+    assert.deepEqual(capturePreset(source.title,flags,layout),source)
+  }
+  layout.scale.size=1.3
+  const edited=capturePreset(local.title,flags,layout)
+  assert.deepEqual(comparisonChoice(clip,edited,[local],local.title,local.title),{source:undefined,local})
+  assert.deepEqual(comparisonChoice(clip,local,[edited],local.title,local.title),{source:undefined,local:edited})
+  assert.deepEqual(comparisonChoice(clip,local,[],local.title,local.title),{source:undefined,local:undefined})
+  assert.deepEqual([clip,local],before)
 })
 
 test('preset links preserve hidden geometry and defaults exactly, independent of the source clip',()=>{

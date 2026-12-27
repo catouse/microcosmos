@@ -69,9 +69,9 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
 #mp4:not([hidden]) + #gif svg { display:none; }
 #clipActions #annotate { font-family:inherit; padding-right:14px; }
 #annotate[aria-expanded=true] { background:#d5ffa31f; }
-.tools:has(:checked) #toggleNotes[hidden] + #annotate,#clipActions #toggleNotes[aria-pressed=true] { background:var(--accent); color:#133222; }
-.tools:has(:checked) #annotate::before,#selectionActions[hidden] ~ button::before,
-.tools:not(:has(:checked)) #toggleNotes,
+.tools:has(input:checked) #toggleNotes[hidden] + #annotate,#clipActions #toggleNotes[aria-pressed=true] { background:var(--accent); color:#133222; }
+.tools:has(input:checked) #annotate::before,#selectionActions[hidden] ~ button::before,
+.tools:not(:has(input:checked)) #toggleNotes,
 #toggleNotes[aria-pressed=true] .lucide-eye-off,#toggleNotes[aria-pressed=false] .lucide-eye { display:none; }
 #toggleNotes:not([hidden]) + #annotate svg { display:none; }
 #clipActions #toggleNotes { width:36px; padding:0; transition:none; }
@@ -86,17 +86,30 @@ h1 { font:600 24px/1.15 var(--serif); letter-spacing:.17em; margin-right:-.17em;
 #annotations input { accent-color:var(--accent); margin:0; width:16px; height:16px; }
 #annotations label:has(:checked) { color:var(--accent); }
 #noteChoices { display:grid; grid-template-columns:repeat(4,auto); }
-#openPresets,#shareAnnotated,#notePresets button {
+#openPresets,#noteActions button,#notePresets button,#noteCompare button {
   font-size:13px; white-space:nowrap; min-height:34px; border-radius:17px; gap:4px;
 }
-#shareAnnotated { grid-column:1 / -1; min-height:28px; color:var(--accent); background:#d5ffa310; }
+#noteActions { grid-column:1 / -1; display:flex; gap:4px; }
+#noteActions button { flex:1 0 auto; min-height:28px; color:var(--accent); background:#d5ffa310; }
 .tools:has(#selectionActions[hidden]) #shareAnnotated,#noteChoices:not(:has(:checked)) #shareAnnotated { display:none; }
 #openPresets { padding:0 7px 0 10px; color:var(--accent); gap:1px; position:relative; }
 #openPresets::before {
   content:""; position:absolute; left:0; width:1px; height:15px; background:#d3ffac54;
 }
-#noteChoices svg,#notePresets svg { width:16px; height:16px; }
-#notePresets { width:min(280px,calc(100vw - 32px)); font-size:13px; }
+#noteChoices svg,#notePresets svg,#noteCompare svg { width:16px; height:16px; }
+#notePresets,#noteCompare { width:min(280px,calc(100vw - 32px)); font-size:13px; }
+#noteCompare>div { display:flex; align-items:center; }
+#noteCompare button { min-width:34px; transition:none; }
+#noteCompare [aria-pressed] { flex:1; }
+#noteCompare [aria-pressed=true] { color:#133222; background:var(--accent); }
+#comparePreset {
+  flex:1; min-width:0; height:var(--row,30px); text-align:center; text-align-last:center;
+  font:inherit; color:var(--accent); border:none; padding:0 8px; border-radius:16px;
+  background:#d5ffa310; text-overflow:ellipsis; cursor:pointer;
+}
+#comparePreset:disabled { appearance:none; background:none; color:inherit; opacity:.78; cursor:default; }
+#noteCompare :focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+#noteCompare [aria-pressed=true]:focus-visible { outline-color:#133222; outline-offset:-4px; }
 .presetBar,.presetBar>div,#presetForm,#presetList>div,#presetOffer {
   display:flex; align-items:center; justify-content:space-between; gap:4px;
 }
@@ -301,7 +314,8 @@ dialog .heading h2 { font-size:23px; }
   #subjects button:hover,#adjust button:hover { color:#edffdb; }
   #modes button:not(:disabled):not([aria-pressed=true]):hover { background-color:#effff020; color:var(--accent); }
   #clipActions button:hover { background:#d5ffa31f; }
-  #noteChoices :is(label,button):hover,#noteReset:hover,#notePresets button:not([type=submit]):hover { background:#d5ffa314; }
+  #noteChoices :is(label,button):hover,#noteReset:hover,#notePresets button:not([type=submit]):hover,
+  #noteCompare button:not([aria-pressed=true],:disabled):hover { background:#d5ffa314; }
   #annotationTargets button:hover { outline:1px solid var(--accent); }
 }
 @media (max-width:930px) {
@@ -552,13 +566,13 @@ dialog .heading h2 { font-size:23px; }
 }
 @media (min-width:931px) and (max-width:1180px) {
   #annotations label { font-size:12px; gap:4px; padding:0 4px; }
-  #notePresets { width:236px; }
+  #notePresets,#noteCompare { width:236px; }
   #noteTools { gap:2px; }
   #noteTools #noteSize { width:74px; }
   #noteTools button { width:31px; }
 }
 @media (min-width:931px) and (max-height:620px) {
-  #noteChoices :is(label,button) { min-height:28px; }
+  #noteChoices :is(label,button),#noteCompare button { min-height:28px; }
 }
 @media (max-width:930px) {
   #annotations {
@@ -567,10 +581,10 @@ dialog .heading h2 { font-size:23px; }
   }
   #annotations label,#notePresets button { min-height:40px; }
   /* Anchor the switches while the share action appears underneath. */
-  .tools:has(#selectionActions:not([hidden])) #annotations:has(#noteChoices:not([hidden])) {
+  .tools:has(:is(#selectionActions,#toggleNotes):not([hidden])) #annotations:has(:is(#noteChoices,#noteCompare):not([hidden])) {
     inset-block:calc(100% - 2 * var(--row) - 8px - max(6px,env(safe-area-inset-bottom))) auto;
   }
-  #noteChoices :is(label,button) { min-height:var(--row); }
+  #noteChoices :is(label,button),#noteCompare button { min-height:var(--row); }
   #notePresets #presetName { font-size:16px; height:36px; }
   #annotations:has(#notePresets:not([hidden]) :is(#presetList,#closeShared):not([hidden])) {
     bottom:max(10px,env(safe-area-inset-bottom));

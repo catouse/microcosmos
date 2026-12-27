@@ -367,7 +367,9 @@ async function copyLink(url:string,kind:'片段'|'带标注的片段'|'预设') 
 function previewAnnotations() {
   const changed=notesDirty || !previewState
   notesDirty=false
-  if(!playback || !(withName.checked || withScale.checked || withCaptions.checked)) {
+  // A local preset can switch off every note. Keep the shared clip's clean
+  // view in that case so the normal specimen labels don't reappear.
+  if(!playback || !(editor.shared || withName.checked || withScale.checked || withCaptions.checked)) {
     if(!preview.hidden) {
       editor.update({})
       preview.hidden=true

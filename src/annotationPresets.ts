@@ -83,6 +83,18 @@ export function clipPreset(clip:Preset,presets:Preset[]):Preset {
   return {...clip,title}
 }
 
+// The original and a local copy can look identical. Only an explicit choice
+// should put the local copy first. Otherwise offer a different layout if possible.
+export function comparisonChoice(clip:AnnotationLayout,current:AnnotationLayout,presets:Preset[],
+  previous?:string,applied?:string) {
+  const original=sameLayout(clip,current)
+  const selected=presets.find(p=>p.title===applied && sameLayout(p,current))
+  const match=selected??(original?undefined:presets.find(p=>sameLayout(p,current)))
+  if(match) return {source:'local' as const,local:match}
+  const local=presets.find(p=>p.title===previous)??presets.find(p=>!sameLayout(p,clip))??presets[0]
+  return {source:original?'original' as const:undefined,local}
+}
+
 export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>void,share:(p:Preset)=>void) {
   const get=(id:string)=>document.getElementById(id)!
   const menu=get('notePresets'),choices=get('noteChoices'),open=get('openPresets')
@@ -96,6 +108,7 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
   let active:string|undefined
   let incoming:Preset|undefined
   let clip:Preset|undefined
+  let appliedLocal:string|undefined
 
   function mode(view:'list'|'save'|'confirm'|'offer') {
     bar.hidden=view==='offer'
@@ -162,6 +175,15 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
   function saved(p:Preset) {
     return presets.some(item=>item.title===p.title && sameLayout(item,p))
   }
+  function apply(p:Preset) {
+    applyPreset(p,inputs,layout)
+    appliedLocal=active=p===clip?undefined:p.title
+  }
+  function compare(previous:string) {
+    if(!clip) return
+    const items=read()?presets:undefined
+    return {clip,items,...comparisonChoice(clip,captureLayout(inputs,layout),items??[],previous,appliedLocal)}
+  }
   function render() {
     if(clip) incoming=clipPreset(clip,presets)
     if(incoming && saved(incoming)) {
@@ -182,8 +204,7 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
         use.append(createElement(Check))
       }
       use.onclick=()=>{
-        applyPreset(p,inputs,layout)
-        active=p.title
+        apply(p)
         applied()
       }
       const link=document.createElement('button')
@@ -242,8 +263,9 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
     save(capturePreset(title,inputs,layout))
   }
   function setClip(p?:Preset) {
-    // Defer storage access until the recipient opens the preset list.
+    // Defer storage access until the recipient opens presets or comparison.
     clip=p
+    appliedLocal=undefined
     incoming=undefined
     if(p) applyPreset(p,inputs,layout)
   }
@@ -262,7 +284,7 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
   useShared.onclick=()=>{
     if(!incoming) return
     applyPreset(incoming,inputs,layout)
-    active=undefined
+    appliedLocal=active=undefined
     applied()
   }
   get('saveShared').onclick=()=>{if(incoming) save(incoming)}
@@ -275,5 +297,5 @@ export function bindAnnotationPresets(layout:Layout,inputs:Inputs,applied:()=>vo
       else back()
     }
   }
-  return {menu,receive,setClip,get offering(){return !menu.hidden && !!bar.hidden}}
+  return {menu,receive,setClip,compare,apply,get offering(){return !menu.hidden && !!bar.hidden}}
 }

@@ -40,7 +40,23 @@
             <label><input type="checkbox" id="withScale" autocomplete="off">比例尺</label>
             <label><input type="checkbox" id="withCaptions" aria-label="关键动作字幕" autocomplete="off">字幕</label>
             <button id="openPresets" aria-label="布局预设" aria-controls="notePresets">预设<i data-lucide="chevron-right"></i></button>
-            <button id="shareAnnotated" title="复制带标注的片段链接"><i data-lucide="link"></i>分享带标注片段</button>
+            <div id="noteActions">
+              <button id="compareLayouts" aria-controls="noteCompare" hidden>布局对比<i data-lucide="chevron-right"></i></button>
+              <button id="shareAnnotated" title="复制带标注的片段链接"><i data-lucide="link"></i>分享带标注片段</button>
+            </div>
+          </div>
+          <div id="noteCompare" role="group" aria-label="布局对比" hidden>
+            <div>
+              <button id="compareBack" aria-label="返回标注" title="返回标注"><i data-lucide="corner-up-left"></i></button>
+              <button id="compareClean" aria-pressed="false">纯净画面</button>
+              <button id="compareOriginal" aria-pressed="false">分享原版</button>
+              <button id="compareLocal" aria-pressed="false">本地预设</button>
+            </div>
+            <div>
+              <button id="previousPreset" aria-label="上一个本地预设" title="上一个本地预设"><i data-lucide="chevron-left"></i></button>
+              <select id="comparePreset" aria-label="选择本地预设" autocomplete="off"></select>
+              <button id="nextPreset" aria-label="下一个本地预设" title="下一个本地预设"><i data-lucide="chevron-right"></i></button>
+            </div>
           </div>
           <div id="notePresets" role="group" aria-label="布局预设" hidden>
             <div class="presetBar">
@@ -163,7 +179,7 @@
       <div><i data-lucide="scan-eye"></i><div><strong>跟拍生物</strong><p>点选生物后开启特写，跟拍轮虫取食、水蚤滤食、水熊虫攀爬或团藻子群体。手动缩放可接管镜头。</p></div></div>
       <div><i data-lucide="gauge"></i><div><strong>慢放与回放</strong><p>特写时点速度或按 S 切换 1×、0.5×、0.25× 和 0.1×。点「回放」或按 R 从头重看，保留原来的划水和投藻。</p></div></div>
       <div><i data-lucide="repeat-2"></i><div><strong>时间轴与循环</strong><p>拖动时间轴或点动作标记可停在对应画面。点「循环」或按 L 慢放片段，拖动两端调整范围。也可按住 Shift 拖选片段。</p></div></div>
-      <div><i data-lucide="download"></i><div><strong>分享与导出</strong><p>点顶部链接图标分享纯净片段，或在「标注」里勾选后点「分享带标注片段」。拖动标注改位置，点按调大小。收到带标注片段后，点眼睛图标切换画面，在「标注 → 预设」里保存原布局。点 MP4 或 GIF 导出当前画面。</p></div></div>
+      <div><i data-lucide="download"></i><div><strong>分享与导出</strong><p>点链接图标分享纯净片段，或在「标注」里勾选后点「分享带标注片段」。拖动标注改位置，点按调大小。收到带标注片段后，点眼睛显隐标注，在「标注 → 布局对比」切换原版和本地预设，在「预设」里保存原版。点 MP4 或 GIF 导出当前画面。</p></div></div>
       <div><i data-lucide="step-forward"></i><div><strong>逐帧观察</strong><p>空格暂停或继续。特写时按 ← 或 → 暂停并退回或前进 1/60 秒。暂停时仍可缩放、平移和调焦。Esc 退出跟拍。</p></div></div>
       <div><i data-lucide="circle-dot"></i><div><strong>观察分裂</strong><p>草履虫的「分裂特写」从已摄食的样本开始。点「返回现场」回到原来的水滴。</p></div></div>
       <div><i data-lucide="waves"></i><div><strong>扰动水流</strong><p>在藻细胞到达口部前快速划过，观察轮虫缩回。切换到「平移」或按住 Shift 拖动可移动视野。</p></div></div>

@@ -8,6 +8,9 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,H
   const visibility=document.getElementById('toggleNotes')!
   const preview=document.getElementById('annotationPreview')!
   const choices=document.getElementById('noteChoices')!
+  const compare=document.getElementById('noteCompare')!
+  const openCompare=document.getElementById('compareLayouts')!
+  const local=document.getElementById('comparePreset') as HTMLSelectElement
   const tools=document.getElementById('noteTools')!
   const size=document.getElementById('noteSize') as HTMLInputElement
   const targets=document.getElementById('annotationTargets')!
@@ -34,6 +37,7 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,H
     for(const b of buttons) b.ariaPressed=String(b.dataset.note===key)
     choices.hidden=!!key
     tools.hidden=!key
+    compare.hidden=true
     presets.menu.hidden=true
     if(key) {
       tools.querySelector('label')!.textContent=titles[key]+'大小'
@@ -54,18 +58,70 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,H
     visibility.ariaPressed=String(visible)
     visibility.ariaLabel=visible?'隐藏标注':'显示标注'
     visibility.title=visible?'隐藏标注，查看纯净画面':'显示标注'
-    preview.ariaHidden=String(!visible)
-    if(!visible) update({})
+    const hidden=!visible || !Object.values(inputs).some(input=>input.checked)
+    preview.ariaHidden=String(hidden)
+    if(hidden) update({})
     changed()
   }
   function setClip(p?:Preset) {
     if(!p && visibility.hidden) return
-    visibility.hidden=!p
+    openCompare.hidden=visibility.hidden=!p
+    local.replaceChildren()
     presets.setClip(p)
     if(!p && visibility.ariaPressed==='false') {
       for(const input of Object.values(inputs)) input.checked=false
     }
     showNotes(true)
+  }
+  function back() {
+    show(true)
+    openCompare.focus({preventScroll:true})
+  }
+  document.getElementById('compareBack')!.onclick=back
+  compare.onkeydown=e=>{
+    if(e.key!=='Escape') return
+    e.stopPropagation()
+    back()
+  }
+  openCompare.onclick=()=>{
+    const data=presets.compare(local.value)
+    if(!data) return
+    const items=data.items??[]
+    const clean=document.getElementById('compareClean')!
+    const original=document.getElementById('compareOriginal')!
+    const mine=document.getElementById('compareLocal') as HTMLButtonElement
+    const prev=document.getElementById('previousPreset')!
+    const next=document.getElementById('nextPreset')!
+    function mark(current?:HTMLElement) {
+      for(const b of [clean,original,mine]) b.ariaPressed=String(b===current)
+    }
+    function choose(button:HTMLElement,p?:Preset) {
+      if(p) presets.apply(p)
+      showNotes(button!==clean)
+      mark(button)
+    }
+    function useLocal(step=0) {
+      if(step) local.selectedIndex=(local.selectedIndex+step+items.length)%items.length
+      local.title=local.value
+      choose(mine,items[local.selectedIndex])
+    }
+    local.replaceChildren(...items.map(p=>new Option(p.title,p.title)))
+    if(data.local) local.value=data.local.title
+    else local.add(new Option(data.items?'暂无本地预设':'浏览器未允许读取本地预设',''))
+    local.title=local.value
+    mine.disabled=!items.length
+    prev.hidden=next.hidden=local.disabled=items.length<2
+    clean.onclick=()=>choose(clean)
+    original.onclick=()=>choose(original,data.clip)
+    mine.onclick=local.onchange=()=>useLocal()
+    prev.onclick=()=>useLocal(-1)
+    next.onclick=()=>useLocal(1)
+    const current=visibility.ariaPressed==='false'?clean:data.source && {original,local:mine}[data.source]
+    mark(current)
+    choices.hidden=true
+    compare.hidden=false
+    const focus=current??original
+    focus.focus({preventScroll:true})
   }
   visibility.onclick=()=>showNotes(visibility.ariaPressed!=='true')
   toggle.onclick=()=>show(!!panel.hidden || !!selected || presets.offering)
@@ -145,6 +201,6 @@ export function bindAnnotationEditor(lens:HTMLCanvasElement,inputs:Record<Note,H
       b.style.height=box.height+8+'px'
     }
   }
-  return {layout,show,receive,setClip,update,get offering(){return presets.offering},
+  return {layout,show,receive,setClip,update,get shared(){return !visibility.hidden},get offering(){return presets.offering},
     get dragging(){return !!drag || !!selected && size.matches(':active')}}
 }
